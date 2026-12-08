@@ -3971,6 +3971,13 @@ class ComponentSubCircuit final : public ComponentBase {
     uns version = 0; // buildOrReplace must be run if this->version != model->version
     bool isJacobianMXSymmetricalDC_ = false;
     bool isJacobianMXSymmetricalAC_ = false;
+    // Empty mapping is the identity for ordinary subcircuits.
+    std::vector<uns> outputRows;
+    uns forwardedOutputs = 0;
+    uns outputRow(uns port) const noexcept {
+        return outputRows.empty() ? port : outputRows[port];
+    }
+    void prepareOutputRows(const ModelSubCircuit& model);
     bool isContainedComponentWithInternalNode = false;
     //*******     SUNRED     ************************************************
     hmgSunred sunred;
@@ -4341,6 +4348,7 @@ public:
             if(internalNodesAndVars[i].extension && !internalNodesAndVars[i].isGnd) nodes.push_back(&internalNodesAndVars[i]);
         // O ports are reduced here, but stored in externalNodes, not internalNodesAndVars.
         for(uns i=0;i<model.getN_O_Nodes();++i) {
+            if(outputRow(i)==unsMax) continue; // Collected by its writer.
             auto* node=externalNodes[model.getN_Start_Of_O_Nodes()+i];
             if(node->extension && !node->isGnd) nodes.push_back(node);
         }
@@ -4664,7 +4672,7 @@ public:
         const bool isSymm = pSubCircuit->isJacobianMXSymmetrical(true);
         cuns Arow = model.getN_X_Nodes();
         cuns Acol = Arow + (isSymm ? 0 : model.getN_Y_Nodes());
-        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes();
+        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedOutputs;
         YRED.resize_if_needed(Arow, Acol, isSymm);
         JRED.resize_if_needed(Arow);
         YAwork.resize_if_needed(Arow, Acol, isSymm);
@@ -4716,7 +4724,7 @@ public:
         const bool isSymm = pSubCircuit->isJacobianMXSymmetrical(false);
         cuns Arow = model.getN_X_Nodes();
         cuns Acol = Arow + (isSymm ? 0 : model.getN_Y_Nodes());
-        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes();
+        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedOutputs;
         YRED.resize_if_needed(Arow, Acol, isSymm);
         JRED.resize_if_needed(Arow);
         YA.resize_if_needed(Arow, Acol, isSymm);

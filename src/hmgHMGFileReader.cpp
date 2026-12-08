@@ -1413,6 +1413,8 @@ void HMGFileModelDescription::ReadOrReplaceBodySubcircuit(ReadALine& reader, cha
                 pxline->nodes.emplace_back(SimpleInterfaceNodeID());
                 if (!textToSimpleInterfaceNodeID(token, pxline->nodes.back(), globalNames.globalVarNames))
                     throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "unrecognised node (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+                if (i >= startONodes && i <= stopONodes && pxline->nodes.back().type == nvtA)
+                    throw hmgExcept("HMGFileModelDescription", "Output O cannot drive input A: %s, line %u", token, lineInfo.firstLine);
                 if (pxline->nodes.back().type == nvtUnconnected) {
                     if (startONodes == unsMax || i < startONodes || i > stopONodes)
                         throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "NONE node connection allowed only for normal output nodes (OUT) in %s, line %u: %s", reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
