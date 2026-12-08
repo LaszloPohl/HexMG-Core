@@ -9,6 +9,8 @@
 #include "hmgComponent.h"
 #include "hmgSimulation.h"
 #include <cmath>
+#include <chrono>
+#include <cstdio>
 #include "hmgOptimization.h"
 //***********************************************************************
 
@@ -19,6 +21,18 @@ namespace nsHMG {
 
 
 //***********************************************************************
+void bench_now(const std::string& phase) {
+    using Clock = std::chrono::steady_clock;
+    const auto now = Clock::now();
+    static const auto start = now;
+    static auto previous = now;
+    const std::chrono::duration<double> elapsed = now - start;
+    const std::chrono::duration<double> delta = now - previous;
+    previous = now;
+    std::printf("t=%14.7f sec, dt=%14.7f sec: %s\n", elapsed.count(), delta.count(), phase.c_str());
+    std::fflush(stdout);
+}
+
 void Simulation::iterate() {
 //***********************************************************************
 
@@ -77,10 +91,12 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
             throw hmgExcept("convergence","Unsolved or aliased repeated node: %s",option.node.c_str());
         node->convergenceProfile=option.profile;
     }
-    const auto refresh=[&] {
+    const auto refresh=[&](bool timed = false) {
         for(auto* node:nodes) node->clearPhysicalMagnitude();
         CircuitStorage::CalculateControllersDC(fullCircuitID);
+        if(timed) bench_now("CalculateControllersDC");
         CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
+        if(timed) bench_now("CalculateValuesAndCurrentsDC");
     };
     const NodeVariable* stateWorst=nullptr;
     double stateOld=0, stateNew=0, stateAbsolute=0, stateReference=0;
@@ -125,7 +141,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
     double stateError=0, balanceError=0;
     const unsigned limit=requestedIterations?requestedIterations:
         optimization::maxIterations?optimization::maxIterations:(timeStep?100u:101u);
-    refresh();
+    refresh(!timeStep);
     (void)measure(false); // Reject an invalid starting physical state before reduction.
     do {
         // One block-Picard startup update avoids a negative linearized
@@ -146,14 +162,16 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
             DissipationStartup startup(curretIterN==0 && requestedIterations==0);
             CircuitStorage::ForwsubsBacksubsDC(fullCircuitID);
         }
+        if(!timeStep && curretIterN==0) bench_now("ForwsubsBacksubsDC");
         if(search)iterationCheckpoint.capture();
         stateError=measure(true);
         CircuitStorage::AcceptIterationDC(fullCircuitID);
+        if(!timeStep && curretIterN==0) bench_now("AcceptIterationDC");
         // Refresh the accepted candidate under the physical law, not the
         // iteration-zero initialization law. The next Jacobian needs this
         // same cached function value as the base of its numerical derivative.
         ++curretIterN;
-        refresh(); // Includes capacitor currents before accepting the step history.
+        refresh(!timeStep && curretIterN==1); // Includes capacitor currents before accepting the step history.
         balanceError=measure(false);
         if(search && balanceError>1 && merit()>oldMerit){
             double bestMerit=merit(),bestFactor=1;
@@ -173,6 +191,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
             std::cout<<"NEWTON_BACKTRACK factor="<<bestFactor<<" merit="<<oldMerit<<" -> "<<bestMerit<<"\n";
         }
         std::cout << "Relative iter " << curretIterN << " state=" << stateError << " balance=" << balanceError << std::endl;
+        if(!timeStep) bench_now(curretIterN==1 ? "Initial DC residual" : "iteration");
     } while(curretIterN<limit && (requestedIterations || stateError>1 || balanceError>1));
     if(!requestedIterations && !(stateError<=1 && balanceError<=1)) {
         if(stateWorst && stateError>1)
@@ -194,23 +213,31 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
 }
 
 void Simulation::runDC(uns requestedIterations) {
+    bench_now("start DC");
     if(optimization::relativeConvergence) { runRelativeDC(false,requestedIterations); return; }
     if (requestedIterations == 0) requireValidErr(err);
     curretIterN = 0;
     auto* component = CircuitStorage::getInstance().fullCircuitInstances[fullCircuitID].component.get();
     CircuitStorage::CalculateControllersDC(fullCircuitID);
+    bench_now("CalculateControllersDC");
     CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
+    bench_now("CalculateValuesAndCurrentsDC");
     CircuitStorage::ForwsubsBacksubsDC(fullCircuitID);
+    bench_now("ForwsubsBacksubsDC");
     // Corrections must be sampled before AcceptIterationDC clears them.
     const rvt firstVoltageError = defectError(component->collectVoltageDefectDC());
     CircuitStorage::AcceptIterationDC(fullCircuitID);
+    bench_now("AcceptIterationDC");
     ++curretIterN;
     CircuitStorage::CalculateControllersDC(fullCircuitID);
+    bench_now("CalculateControllersDC");
     CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
+    bench_now("CalculateValuesAndCurrentsDC");
     rvt max_error = firstVoltageError + defectError(component->collectCurrentDefectDC());
     if (!std::isfinite(max_error)) throw hmgExcept("Simulation::runDC", "Non-finite first iteration");
     // Preserve the legacy complete-solve bound: one initial + 100 loop updates.
     // A positive request instead means exactly that many TOTAL updates.
+    bench_now("Initial DC residual");
     for (uns i = 0; requestedIterations != 0
         ? i < requestedIterations - 1
         : (i == 0 || max_error > err) && curretIterN < (optimization::maxIterations ? optimization::maxIterations : 101u); ++i) {
@@ -225,6 +252,7 @@ void Simulation::runDC(uns requestedIterations) {
         if (!std::isfinite(max_error)) throw hmgExcept("Simulation::runDC", "Non-finite iteration");
         std::cout << "Iter " << (i + 1) << "    error = " << max_error
                   << "    I error = " << cErr << "    V error = " << vErr << std::endl;
+        bench_now("iteration");
     }
     if (requestedIterations == 0) requireConverged(max_error, err);
     CircuitStorage::AcceptStepDC(fullCircuitID);

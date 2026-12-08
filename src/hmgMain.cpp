@@ -631,36 +631,6 @@ void probaSzimulacio4() {
 
 
 //***********************************************************************
-struct bench_event {
-//***********************************************************************
-	std::string event;
-	std::chrono::high_resolution_clock::time_point time;
-};
-
-
-//***********************************************************************
-std::vector<bench_event> bench_events;
-//***********************************************************************
-
-
-//***********************************************************************
-void nsHMG::bench_now(const std::string& what_happened) {
-//***********************************************************************
-	bench_events.emplace_back(what_happened, high_resolution_clock::now());
-}
-
-
-//***********************************************************************
-void nsHMG::bench_print() {
-//***********************************************************************
-	for (size_t i = 0; i < bench_events.size(); i++) {
-		double dt = i > 0 ? duration_cast<duration<double>>(bench_events[i].time - bench_events[i - 1].time).count() : 0;
-		double ft = duration_cast<duration<double>>(bench_events[i].time - bench_events[0].time).count();
-		printf("t=%14.7f sec, dt=%14.7f sec: %s\n", ft, dt, bench_events[i].event.c_str());
-	}
-}
-
-
 // Be kell állítani a CircuitNodeData::defaultNodeValue vektort (méret és értékek) az áramkördefiníciós adatok alapján, utána lehet létrehozni az áramkört
 
 
@@ -702,7 +672,6 @@ int main(int n, const char** params) {
 		//esemenyek_kiirasa();
 
 		bench_now("stop");
-		bench_print();
         optimization::report();
 	}
 	catch (const hmgExcept& err) {
