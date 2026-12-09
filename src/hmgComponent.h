@@ -3872,6 +3872,8 @@ class ComponentSubCircuit final : public ComponentBase {
     bool isJacobianMXSymmetricalDC_ = false;
     bool isJacobianMXSymmetricalAC_ = false;
     bool isContainedComponentWithInternalNode = false;
+    std::vector<uns> ONodeShifts;
+    uns forwardedONodes = 0;
     //*******     SUNRED     ************************************************
     hmgSunred sunred;
     std::vector<std::vector<uns>> externalNodesToComponents; // IONodes + NormalINodes: which components are connected to this node
@@ -3881,6 +3883,13 @@ class ComponentSubCircuit final : public ComponentBase {
     void backsubsDC();
     void forwsubsAC();
     void backsubsAC();
+    void setONodeShifts(const ModelSubCircuit & model);
+    //***********************************************************************
+    uns ONodeShift(uns oNodeIndex) const noexcept {
+    //***********************************************************************
+        return ONodeShifts.empty() ? oNodeIndex : ONodeShifts[oNodeIndex];
+        
+    }
     //***********************************************************************
 public:
     //***********************************************************************
@@ -4534,7 +4543,7 @@ public:
         const bool isSymm = pSubCircuit->isJacobianMXSymmetrical(true);
         cuns Arow = model.getN_X_Nodes();
         cuns Acol = Arow + (isSymm ? 0 : model.getN_Y_Nodes());
-        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes();
+        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedONodes;
         YRED.resize_if_needed(Arow, Acol, isSymm);
         JRED.resize_if_needed(Arow);
         YAwork.resize_if_needed(Arow, Acol, isSymm);
@@ -4585,7 +4594,7 @@ public:
         const bool isSymm = pSubCircuit->isJacobianMXSymmetrical(false);
         cuns Arow = model.getN_X_Nodes();
         cuns Acol = Arow + (isSymm ? 0 : model.getN_Y_Nodes());
-        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes();
+        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedONodes;
         YRED.resize_if_needed(Arow, Acol, isSymm);
         JRED.resize_if_needed(Arow);
         YA.resize_if_needed(Arow, Acol, isSymm);

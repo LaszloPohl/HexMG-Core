@@ -74,6 +74,61 @@ void ComponentSubCircuit::backsubsAC() {
 }
 
 
+//***********************************************************************
+void ComponentSubCircuit::setONodeShifts(const ModelSubCircuit& model) {
+//***********************************************************************
+    ONodeShifts.clear();
+    forwardedONodes = 0;
+
+    cuns startOfONodes = model.getN_Start_Of_O_Nodes();
+    cuns nONodes = model.getN_O_Nodes();
+    if (nONodes == 0) 
+        return;
+
+    auto setForwardeds = [&](const auto& componentsControllers) {
+        for (const auto& compCtrl : componentsControllers) {
+            const std::vector<CDNode>& nodesConnectedTo = compCtrl->def->nodesConnectedTo;
+            const ComponentAndControllerModelBase& mod = *compCtrl->pModel;
+            for (uns i = 0; i < mod.getN_O_Nodes(); ++i) {
+                const CDNode& dest = nodesConnectedTo[mod.getN_Start_Of_O_Nodes() + i];
+                if (dest.type != CDNodeType::cdntExternal || dest.index < startOfONodes || dest.index >= startOfONodes + nONodes) 
+                    continue;
+                if (ONodeShifts.empty()) 
+                    ONodeShifts.resize(nONodes, 0);
+                uns & ONodeShifts_i = ONodeShifts[dest.index - startOfONodes];
+                if (ONodeShifts_i == unsMax)
+                    throw hmgExcept("ComponentSubCircuit::setONodeShifts", "Multiple writers for forwarded O%u", dest.index - startOfONodes);
+                ONodeShifts_i = unsMax;
+                ++forwardedONodes;
+            }
+        }
+    };
+
+    setForwardeds(components);
+    setForwardeds(controllers);
+
+    if (ONodeShifts.empty()) 
+        return;
+
+    // set non-forwardeds
+
+    uns next = 0;
+    for (uns& ONodeShifts_i : ONodeShifts)
+        if (ONodeShifts_i != unsMax)
+            ONodeShifts_i = next++;
+
+    // A forwarded ONode cannot connect to an X or Y node
+
+    for (const auto& comp : components) {
+        const auto& mod = *comp->pModel;
+        for (uns i = 0; i < mod.getN_X_Nodes() + mod.getN_Y_Nodes(); ++i) {
+            const CDNode& dest = comp->def->nodesConnectedTo[i];
+            if (dest.type == CDNodeType::cdntExternal && dest.index >= startOfONodes && dest.index < startOfONodes + nONodes && ONodeShift(dest.index - startOfONodes) == unsMax)
+                throw hmgExcept("ComponentSubCircuit::setONodeShifts", "X or Y node connected to forwarded O%u", dest.index - startOfONodes);
+        }
+    }
+}
+
 
 //***********************************************************************
 NodeVariable* ComponentAndControllerBase::getNodeVariableSimpleInterfaceNodeID(const SimpleInterfaceNodeID& nodeID) noexcept {
@@ -1768,6 +1823,8 @@ void ComponentSubCircuit::buildOrReplace(uns id, uns parentId, uns parentParentI
             throw hmgExcept("ComponentSubCircuit::buildOrReplace", "controllers[%u] is not a controller.", i);
     }
 
+    setONodeShifts(model);
+
     // setting external nodes, parameters and component parameters (CT) of the contained components and controllers
 
     for (siz i = 0; i < nComponent; i++) {
@@ -1969,7 +2026,8 @@ void SubCircuitFullMatrixReductorDC::forwsubs() {
 
     if (B2_nNONodes != 0) { // some internal nodes are routed out (they are stored among the external nodes)
         for (uns i = 0; i < B2_nNONodes; i++)
-            JB[B1_nNInternalNodes + i] = -subckt.externalNodes[ONodes_start + i]->getDDC();
+            if (subckt.ONodeShift(i) != unsMax)
+                JB[B1_nNInternalNodes + subckt.ONodeShift(i)] = -subckt.externalNodes[ONodes_start + i]->getDDC();
     }
 
     // admittance + defect of the contained components
@@ -1997,7 +2055,7 @@ void SubCircuitFullMatrixReductorDC::forwsubs() {
                     if (compDef.nodesConnectedTo[rowSrc].type == CDNodeType::cdntExternal) {
                         if (yDest >= ONodes_start && yDest < NONodes_end) { // internal node as normal (=to be reduced) ONode
                             isA = false; // false: ONode
-                            yDest += B1_nNInternalNodes - ONodes_start;
+                            yDest = B1_nNInternalNodes + subckt.ONodeShift(yDest - ONodes_start);
                         }
                         else isA = true;
                     }
@@ -2047,7 +2105,7 @@ void SubCircuitFullMatrixReductorDC::forwsubs() {
                         if (nct.type == CDNodeType::cdntExternal) {
                             if (xDest >= ONodes_start && xDest < NONodes_end) { // internal node as normal (=to be reduced) ONode
                                 isUp = false; // false: ONode
-                                xDest += B1_nNInternalNodes - ONodes_start;
+                                xDest += xDest = B1_nNInternalNodes + subckt.ONodeShift(xDest - ONodes_start);
                             }
                             else isUp = true;
                         }
@@ -2157,7 +2215,8 @@ void SubCircuitFullMatrixReductorDC::backsubs() {
     if (B2_nNONodes != 0) { // some internal nodes are routed out (they are stored among the external nodes)
         cuns ONodes_start = model.getN_Start_Of_O_Nodes();
         for (uns i = 0; i < B2_nNONodes; i++)
-            subckt.externalNodes[ONodes_start + i]->setVDC(hmg_to_double(UB[B1_nNInternalNodes + i]));
+            if (subckt.ONodeShift(i) != unsMax)
+                subckt.externalNodes[ONodes_start + i]->setVDC(hmg_to_double(UB[B1_nNInternalNodes + subckt.ONodeShift(i)]));
     }
 }
 
@@ -2189,7 +2248,8 @@ void SubCircuitFullMatrixReductorAC::forwsubs() {
 
     if (B2_nNONodes != 0) { // some internal nodes are routed out (they are stored among the external nodes)
         for (uns i = 0; i < B2_nNONodes; i++)
-            JB[B1_nNInternalNodes + i] = -subckt.externalNodes[ONodes_start + i]->getDAC();
+            if (subckt.ONodeShift(i) != unsMax)
+                JB[B1_nNInternalNodes + subckt.ONodeShift(i)] = -subckt.externalNodes[ONodes_start + i]->getDAC();
     }
 
     // admittance + defect of the contained components
@@ -2217,7 +2277,7 @@ void SubCircuitFullMatrixReductorAC::forwsubs() {
                     if (compDef.nodesConnectedTo[rowSrc].type == CDNodeType::cdntExternal) {
                         if (yDest >= ONodes_start && yDest < NONodes_end) { // internal node as normal (=to be reduced) ONode
                             isA = false; // false: ONode
-                            yDest += B1_nNInternalNodes - ONodes_start;
+                            yDest = B1_nNInternalNodes + subckt.ONodeShift(yDest - ONodes_start);
                         }
                         else isA = true;
                     }
@@ -2251,7 +2311,7 @@ void SubCircuitFullMatrixReductorAC::forwsubs() {
                         if (compDef.nodesConnectedTo[colSrc].type == CDNodeType::cdntExternal) {
                             if (xDest >= ONodes_start && xDest < NONodes_end) { // internal node as normal (=to be reduced) ONode
                                 isUp = false; // false: ONode
-                                xDest += B1_nNInternalNodes - ONodes_start;
+                                xDest = B1_nNInternalNodes + subckt.ONodeShift(xDest - ONodes_start);
                             }
                             else isUp = true;
                         }
@@ -2360,7 +2420,8 @@ void SubCircuitFullMatrixReductorAC::backsubs() {
     if (B2_nNONodes != 0) { // some internal nodes are routed out (they are stored among the external nodes)
         cuns ONodes_start = model.getN_Start_Of_O_Nodes();
         for (uns i = 0; i < B2_nNONodes; i++)
-            subckt.externalNodes[ONodes_start + i]->setVAC(UB[B1_nNInternalNodes + i]);
+            if (subckt.ONodeShift(i) != unsMax)
+                subckt.externalNodes[ONodes_start + i]->setVAC(UB[B1_nNInternalNodes + subckt.ONodeShift(i)]);
     }
 }
 
