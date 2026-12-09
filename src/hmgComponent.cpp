@@ -2105,7 +2105,7 @@ void SubCircuitFullMatrixReductorDC::forwsubs() {
                         if (nct.type == CDNodeType::cdntExternal) {
                             if (xDest >= ONodes_start && xDest < NONodes_end) { // internal node as normal (=to be reduced) ONode
                                 isUp = false; // false: ONode
-                                xDest += xDest = B1_nNInternalNodes + subckt.ONodeShift(xDest - ONodes_start);
+                                xDest = B1_nNInternalNodes + subckt.ONodeShift(xDest - ONodes_start);
                             }
                             else isUp = true;
                         }
