@@ -652,7 +652,7 @@ public:
     HmgBuiltInFunction_SIGN() : HmgFunction{ 0, 1, 3, 0, 0 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
         rvt x = workField[index[2]];
-        workField[index[0]] = x < 0.0 ? -1.0 : 1.0;
+        workField[index[0]] = x < 0.0 ? -1.0 : (x == 0.0 ? 0.0 : 1.0);
         return 0;
     }
 };
