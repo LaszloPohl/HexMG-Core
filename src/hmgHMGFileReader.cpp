@@ -270,6 +270,105 @@ std::string getPath(const std::string& fileNameWithPath) {
 
 
 //***********************************************************************
+void readWave(HMGFileComponentInstanceLine& pxline, LineTokenizer& tok, const char* fileName, uns firstLine, const char* line) {
+// Reads the generator waveform data: SINE, PULSE, PWL
+//***********************************************************************
+
+    // wave type
+
+    const char* token = tok.getActToken();
+    const waveType wavTyp =   strcmp(token, "SINE" ) == 0 ? wtSine 
+                            : strcmp(token, "PULSE") == 0 ? wtPulse 
+                            : strcmp(token, "PWL"  ) == 0 ? wtPWL 
+                            : wtNone;
+
+    if (wavTyp == wtNone || !tok.isSepOpeningBracket)
+        throw hmgExcept("readWave", "Expected SINE, PULSE or PWL in %s, line %u: %s", fileName, firstLine, line);
+
+    // read wave parameters
+
+    std::vector<rvt> wParams;
+
+    do {
+        const char* text = tok.getNextToken(fileName, firstLine);
+        rvt x = 0;
+        if (!spiceTextToRvt(text, x) || !std::isfinite(x))
+            throw hmgExcept("readWave", "Invalid waveform number (%s) in %s, line %u: %s", text, fileName, firstLine, line);
+        wParams.push_back(x);
+    } while (!tok.isSepClosingBracket);
+
+    tok.skipSeparatorsAndSetIsSeparators();
+
+    if (wavTyp == wtSine) {
+        if (wParams.size() < 3 || wParams.size() > 7)
+            throw hmgExcept("readWave", "SINE needs 3 to 7 numbers in %s, line %u: %s", fileName, firstLine, line);
+        wParams.resize(7, 0);
+        if (wParams[2] <= 0 || wParams[3] < 0 || wParams[4] < 0 || wParams[6] < 0)
+            throw hmgExcept("readWave", "Invalid SINE frequency, delay, decay or count in %s, line %u: %s", fileName, firstLine, line);
+    }
+    else if (wavTyp == wtPulse) {
+        if (wParams.size() != 7 && wParams.size() != 8)
+            throw hmgExcept("readWave", "PULSE needs 7 or 8 numbers in %s, line %u: %s", fileName, firstLine, line);
+        wParams.resize(8, 0);
+        if (wParams[7] < 0 || wParams[7] != std::trunc(wParams[7]))
+            throw hmgExcept("readWave", "PULSE Ncycles must be a nonnegative integer in %s, line %u: %s", fileName, firstLine, line);
+        constexpr rvt eps = 8 * std::numeric_limits<rvt>::epsilon();
+        if (wParams[2] < 0 || wParams[3] < 0 || wParams[4] < 0 || wParams[5] < 0 ||
+            wParams[6] <= 0 || wParams[3] + wParams[4] + wParams[5] > wParams[6] * (1 + eps))
+            throw hmgExcept("readWave", "Invalid PULSE timing in %s, line %u: %s", fileName, firstLine, line);
+    }
+    else if (wavTyp == wtPWL) {
+        if (wParams.size() < 4 || wParams.size() % 2 != 0)
+            throw hmgExcept("readWave", "PWL requires pairs in %s, line %u: %s", fileName, firstLine, line);
+        for (siz j = 2; j < wParams.size(); j += 2)
+            if (wParams[j] <= wParams[j - 2])
+                throw hmgExcept("readWave", "PWL times must increase in %s, line %u: %s", fileName, firstLine, line);
+    }
+    else
+        throw hmgExcept("readWave", "Unknown waveTyp value (%d)", (int)wavTyp);
+
+    // read and store the other params
+
+    cuns modelIndex = pxline.modelIndex;
+    const bool isVoltage = modelIndex == bimtConstV || modelIndex == bimtConstVIB || modelIndex == bimtConstVIN;
+    const bool isAC = isVoltage || modelIndex == bimtConstI_1 || modelIndex == bimtConstI_2 || modelIndex == bimtConst_V_Controlled_I;
+    if (modelIndex == bimtConstI_2) 
+        pxline.params[4].value = 1;
+    bool seen[5]{};
+    while (!tok.isSepEOL) {
+
+        // param name
+
+        const char* parName = tok.getNextToken(fileName, firstLine);
+        uns index = 0;
+        if (isAC && strcmp(parName, "AC") == 0)     index = 2;
+        if (isAC && strcmp(parName, "PHI") == 0)    index = 3;
+        if (strcmp(parName, "G") == 0 && isVoltage) index = 4;
+        if (strcmp(parName, "MUL") == 0 && modelIndex == bimtConstI_2) index = 4;
+        if (index == 0 || seen[index])
+            throw hmgExcept("readWave", "Invalid or duplicate source option in %s, line %u: %s", fileName, firstLine, line);
+        seen[index] = true;
+
+        // param value
+
+        const char* text = tok.getNextToken(fileName, firstLine);
+        rvt x = 0;
+        if (!spiceTextToRvt(text, x) || !std::isfinite(x))
+            throw hmgExcept("readWave", "Invalid waveform number (%s) in %s, line %u: %s", text, fileName, firstLine, line);
+        pxline.params[index].value = x;
+        if (pxline.params[index].value <= 0 && strcmp(parName, "G") == 0)
+            throw hmgExcept("readWave", "G must be positive (%g) in %s, line %u: %s", (double)pxline.params[index].value, fileName, firstLine, line);
+    }
+
+    // store wave
+
+    pxline.params.emplace_back().value = (int)wavTyp;
+    for (rvt x : wParams) 
+        pxline.params.emplace_back().value = x;
+}
+
+
+//***********************************************************************
 bool ReadALine::skipOptionalBlock() {
 // OPTIONAL is a physical-file filter, before INCLUDE and '+' processing.
 // actLine already denotes the physical line at the current cursor.
@@ -1327,6 +1426,14 @@ void HMGFileModelDescription::ReadOrReplaceBodySubcircuit(ReadALine& reader, cha
                 if (lineToken.isSepEOL)
                     break;
                 token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
+                if (i == 0 && pxline->isBuiltIn && lineToken.isSepOpeningBracket) {
+                    cuns id = pxline->modelIndex;
+                    if (id == bimtConstV || id == bimtConstVIN || id == bimtConstVIB || id == bimtConstI_1 || id == bimtConstI_2 ||
+                        id == bimtConst_V_Controlled_I || id == bimtConst_Controlled_I) {
+                        readWave(*pxline, lineToken, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+                        break;
+                    }
+                }
                 if (strcmp(token, "DEFAULTRAIL") == 0)
                     break;
                 if (pxline->isBuiltIn && (pxline->modelIndex == bimtConstI_1 || pxline->modelIndex == bimtConstI_2)) {

@@ -1205,6 +1205,58 @@ public:
 
 
 //***********************************************************************
+inline rvt getGeneratorValue(const std::vector<CDParam>& pars, siz functionBase, const Param* dc = nullptr) {
+//***********************************************************************
+    crvt timeStepStop = SimControl::timeStepStop.getValueDC(); 
+
+    // DC
+
+    if (pars.size() <= functionBase) {
+        if (!dc) return rvt0;
+        return dc[functionBase == 1 || timeStepStop == 0 ? 0 : 1].get();
+    }
+
+    // function
+
+    crvt t = SimControl::dt.getValueDC() > 0 ? timeStepStop : 0;
+    if (pars[functionBase].value == wtSine) { // SINE
+        rvt timeInPeriod = (std::max)(rvt0, t - pars[functionBase + 4].value); // 0 before the delay
+        if (pars[functionBase + 7].value > 0) // if cycle number is set, the end value kept after the end of the sine part
+            timeInPeriod = (std::min)(timeInPeriod, pars[functionBase + 7].value / pars[functionBase + 3].value);
+        return pars[functionBase + 1].value + pars[functionBase + 2].value * std::exp(-pars[functionBase + 5].value * timeInPeriod)
+            * std::sin(2 * hmgPi * pars[functionBase + 3].value * timeInPeriod + hmgPi * pars[functionBase + 6].value / 180);
+    }
+    else if (pars[functionBase].value == wtPulse) { // PULSE
+        if (t < pars[functionBase + 3].value) // delay
+            return pars[functionBase + 1].value;
+        if (pars[functionBase + 8].value > 0 && t >= pars[functionBase + 3].value + pars[functionBase + 8].value * pars[functionBase + 7].value) 
+            return pars[functionBase + 1].value; // end value
+        crvt timeInPeriod = std::fmod(t - pars[functionBase + 3].value, pars[functionBase + 7].value);
+        if (timeInPeriod < pars[functionBase + 4].value) // rising edge
+            return pars[functionBase + 1].value + (pars[functionBase + 2].value - pars[functionBase + 1].value) * timeInPeriod / pars[functionBase + 4].value;
+        rvt remainingTime = timeInPeriod - pars[functionBase + 4].value;
+        if (remainingTime < pars[functionBase + 6].value) // top
+            return pars[functionBase + 2].value;
+        remainingTime -= pars[functionBase + 6].value;
+        if (remainingTime < pars[functionBase + 5].value) // leading edge
+            return pars[functionBase + 2].value + (pars[functionBase + 1].value - pars[functionBase + 2].value) * timeInPeriod / pars[functionBase + 5].value;
+        return pars[functionBase + 1].value; // bottom
+    }
+    else if (pars[functionBase].value == wtPulse) { // PWL: hold the end values outside the table.
+        if (t <= pars[functionBase + 1].value) return pars[functionBase + 2].value;
+        csiz n = pars.size() - functionBase - 1;
+        for (siz j = 2; j < n; j += 2)
+            if (t <= pars[functionBase + 1 + j].value) // linear extrapolation
+                return std::lerp(pars[functionBase + j].value, pars[functionBase + j + 2].value,
+                    (t - pars[functionBase + j - 1].value) / (pars[functionBase + j + 1].value - pars[functionBase + j - 1].value));
+        return pars[functionBase + n].value;
+    }
+    else
+        throw hmgExcept("getGeneratorValue", "unsupported generator function type (%d)", (int)pars[functionBase].value);
+}
+
+
+//***********************************************************************
 class ComponentConstI : public Component_2Node {
 //***********************************************************************
 public:
@@ -1235,7 +1287,7 @@ public:
     //***********************************************************************
     using ComponentConstI::ComponentConstI;
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1279,7 +1331,7 @@ public:
     //***********************************************************************
     using ComponentConstI::ComponentConstI;
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1323,7 +1375,7 @@ public:
     //***********************************************************************
     using Component_2Node::Component_2Node;
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1402,7 +1454,7 @@ public:
     NodeVariable* getInternalNode([[maybe_unused]] siz nodeIndex) noexcept override final { return nullptr; }
     bool setComponentParam([[maybe_unused]] siz parIndex, [[maybe_unused]] ComponentAndControllerBase* ct) noexcept override { return false; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void resetNodes([[maybe_unused]] bool isDC) noexcept override final {}
     void deleteD([[maybe_unused]] bool isDC) noexcept override final {}
@@ -1486,7 +1538,7 @@ public:
     //***********************************************************************
         if (y > 1 || x < 2)
             return rvt0;
-        return (x == y + 2) ? componentValue.getValueDC() : -componentValue.getValueDC();
+        return (x == y + 2) ? -componentValue.getValueDC() : componentValue.getValueDC();
     }
     //***********************************************************************
     void calculateYiiDC() noexcept override {
@@ -1495,10 +1547,10 @@ public:
             return;
         if (N[2] == N[3])
             return;
-        if (N[0] == N[2]) N[0]->incYiiDC( componentValue.getValueDC());
-        if (N[0] == N[3]) N[0]->incYiiDC(-componentValue.getValueDC());
-        if (N[1] == N[2]) N[1]->incYiiDC(-componentValue.getValueDC());
-        if (N[1] == N[3]) N[1]->incYiiDC( componentValue.getValueDC());
+        if (N[0] == N[2]) N[0]->incYiiDC(-componentValue.getValueDC());
+        if (N[0] == N[3]) N[0]->incYiiDC( componentValue.getValueDC());
+        if (N[1] == N[2]) N[1]->incYiiDC( componentValue.getValueDC());
+        if (N[1] == N[3]) N[1]->incYiiDC(-componentValue.getValueDC());
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y > 1 ? 0 : (y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC()); }
@@ -1511,7 +1563,7 @@ public:
         crvt A = param[2].get();
         crvt Phi = param[3].get();
         ccplx S = cplx{ A * cos(Phi), A * sin(Phi) };
-        return (x == y + 2) ? S : -S;
+        return (x == y + 2) ? -S : S;
     }
     //***********************************************************************
     void calculateYiiAC() noexcept override {
@@ -1523,10 +1575,10 @@ public:
         crvt A = param[2].get();
         crvt Phi = param[3].get();
         ccplx S = cplx{ A * cos(Phi), A * sin(Phi) };
-        if (N[0] == N[2]) N[0]->incYiiAC( S);
-        if (N[0] == N[3]) N[0]->incYiiAC(-S);
-        if (N[1] == N[2]) N[1]->incYiiAC(-S);
-        if (N[1] == N[3]) N[1]->incYiiAC( S);
+        if (N[0] == N[2]) N[0]->incYiiAC(-S);
+        if (N[0] == N[3]) N[0]->incYiiAC( S);
+        if (N[1] == N[2]) N[1]->incYiiAC( S);
+        if (N[1] == N[3]) N[1]->incYiiAC(-S);
     }
     //***********************************************************************
     cplx getCurrentAC([[maybe_unused]] uns y) const noexcept override { return y > 1 ? cplx0 : (y == 0 ? IAC : -IAC); }
@@ -1599,7 +1651,7 @@ public:
     //************************** AC / DC functions *******************************
     bool isJacobianMXSymmetrical([[maybe_unused]] bool isDC)const noexcept override { return true; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex == 0) param = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1792,7 +1844,7 @@ public:
     NodeVariable* getInternalNode([[maybe_unused]] siz nodeIndex) noexcept override final { return nodeIndex == 0 ? N[2] : nullptr; }
     bool setComponentParam([[maybe_unused]] siz parIndex, [[maybe_unused]] ComponentAndControllerBase* ct) noexcept override { return false; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { if (parIndex < std::size(param)) param[parIndex] = par; }
     //***********************************************************************
     void setNode([[maybe_unused]] siz nodeIndex, NodeVariable* pNode)noexcept override {
     //***********************************************************************
@@ -2040,7 +2092,7 @@ public:
     NodeVariable* getInternalNode([[maybe_unused]] siz nodeIndex) noexcept override final { return nullptr; }
     bool setComponentParam([[maybe_unused]] siz parIndex, [[maybe_unused]] ComponentAndControllerBase* ct) noexcept override { return false; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { if (parIndex < std::size(param)) param[parIndex] = par; }
     //***********************************************************************
     void setNode([[maybe_unused]] siz nodeIndex, NodeVariable* pNode)noexcept override {
     //***********************************************************************
