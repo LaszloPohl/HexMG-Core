@@ -181,6 +181,8 @@ enum builtInFunctionType {
     bift_SIN, bift_COS, bift_TAN, bift_SINH, bift_COSH, bift_TANH,
     bift_RATIO, bift_PWL, bift_DERIV, bift_DERIVC, bift_VLENGTH2,
     bift_VLENGTH3, bift_DISTANCE2, bift_DISTANCE3,
+
+    bift_WAVE,
     
     bift_GT, bift_ST, bift_GE, bift_SE, bift_EQ, bift_NEQ, bift_GT0, 
     bift_ST0, bift_GE0, bift_SE0, bift_EQ0, bift_NEQ0, bift_AND,
@@ -272,6 +274,13 @@ enum ProbeType {
 enum HFlagType {
 //***********************************************************************
     hftDouble = 1, hftComplex = 2, hftI = 4
+};
+
+
+//***********************************************************************
+enum waveType {
+//***********************************************************************
+    wtNone, wtSine, wtPulse, wtPWL
 };
 
 
@@ -378,6 +387,22 @@ inline rvt& getIm(cplx& c) { return reinterpret_cast<rvt(&)[2]>(c)[1]; }
    
 
 //***********************************************************************
+inline rvt realPower(rvt x, rvt y) noexcept {
+//***********************************************************************
+    if (x < 0.0 && y != std::trunc(y)) return 0.0;
+    return std::pow(x, y);
+}
+
+
+//***********************************************************************
+inline rvt realLog(rvt x) noexcept {
+//***********************************************************************
+    const rvt a = std::ldexp(1.0, -332);
+    return x >= a ? std::log(x) : std::log(a) - 1.0 + x / a;
+}
+
+
+//***********************************************************************
 struct DeepInterfaceNodeID {
 //***********************************************************************
     SimpleInterfaceNodeID nodeID;
@@ -417,6 +442,7 @@ struct RunData {
     bool isTau = false; // fTau is f or tau (f=1/(2*PI*TAU))
     bool isMultigrid = false;
     uns iterNumSPD = 0; // DC/TIMESTEP: number of iteration steps, if 0 => until convergence; TIMECONST: STEP PER DECADE
+    uns steps = 1;
     rvt err = 0.0001;
     rvt fTauDtT = 1;
 };

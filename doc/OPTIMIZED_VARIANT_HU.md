@@ -1,5 +1,55 @@
 # Optimalizált HexMG-Core – fejlesztési ág
 
+## Az alapsolver 8fbb055 változatának átvétele
+
+A közös 631f316 változattól a 8fbb055-ig az alapág 17 módosítását
+hasonlítottuk össze az optimalizált ág 2dd2c5c változatával.
+A korábbi részleges átvételeket is ellenőriztük. A közös kód az alapág
+ONodeShifts tábláját, az AC és DC egyenleteit, a vezérlők paraméterszámának
+ellenőrzését, az iterációk hibaszámítását és a többrácsos korrekció
+előjelét követi. A korábbi feltétel nélküli HGrid leállás megszűnt.
+
+A SINE, PULSE és PWL jelalakot hét közvetlen és öt F=_WAVE generátor
+kezeli. A közös függvények neve readWave és getGeneratorValue.
+A PULSE lefutása a lefutó él kezdetétől számolja az időt. A PWL ág feltétele
+wtPWL. A feszültségforrás G paraméterét a már azonosított mező alapján
+vizsgáljuk, mert az érték beolvasása felülírja a név karaktereit.
+A STEPS egyetlen pozitív egész lehet, TIMESTEP mellett, egyetlen pozitív
+DT-vel, egy áramkörre. A _WAVE csak generátorhoz kapcsolható.
+
+A saját részek közül többek között megmaradt az opcionális blokk olvasása
+és értelmezése, a tömörített bemenet, a kétféle számábrázolás, a vezérlők
+kötegelt végrehajtása, a munkapont visszatöltése, az adaptív időlépés
+és a relatív konvergenciavizsgálat. A ConvergenceFailure típus lehetővé
+teszi a sikertelen időlépés megismétlését. A SUNRED mindkét pontossághoz
+külön munkaterületet tart fenn. A mátrix belső ciklusváltozóinak neve
+elkerüli az azonos nevű adattagok elfedését az MSVC /W4 /WX fordításnál.
+
+### Új parancssori próbák
+
+A programok a megadott, még nem létező mappákba írják a bemeneteket és
+a kimeneteket. A parancsokat a forrás gyökeréből lehet indítani.
+
+~~~powershell
+$solver = '../solver-optimized/Release/hexmg_core_optimized.exe'
+python tests/waveform_runtime.py --solver $solver --output ../wave-test
+python tests/multigrid_runtime.py --solver $solver --output ../multigrid-test
+~~~
+
+A jelalakpróba 12 × 3 × 257 időpontot ellenőriz, továbbá az AC amplitúdót,
+az IV négy bekötését, a periódusszámot, a szakaszhatárokat, a helytelen
+bemeneteket és a skalárfüggvényeket. A 256 külön lépéses RC-példa és
+a STEPS=256 eredménye bájtra egyezik. A hat két- és háromszintű
+többrácsos próba az alapággal azonos, analitikusan várt eredményt ad.
+
+Az inicializálási teszt kapcsolt sugárzásos példájában a korábbi teljes
+első Newton-lépés negatív vezetést adott. A próba az elektromos
+csomópont lépését 1 V-ra korlátozza. A modell, a vezetés ellenőrzése és
+a végső független hőmérsékletszámítás változatlan. A FUNCTION_GUARD
+teszt az AC működést érvényes és érvénytelen vezetéssel is ellenőrzi.
+
+## Korábbi változások
+
 2026-11-17: külön választható SUNRED DC-pontosság, felhasználó által
 jóváhagyott szintaxissal:
 

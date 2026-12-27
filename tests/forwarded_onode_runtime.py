@@ -63,9 +63,9 @@ def check(exe):
         check_values(directory / "time.res", [1e-6, 1e-6, *dc])
         check_values(directory / "ac.res", [1000, 1, 0, 1, 0, 1, 0, 1, 0, 1.5, 0, 0.5, 0, 1, 0])
         for bad, message in [
-            (MODEL.replace("X=1 O=3", "X=1 A=1 O=3").replace("LEAF X0 O1", "LEAF X0 A0"), "Output O"),
+            (MODEL.replace("X=1 O=3", "X=1 A=1 O=3").replace("LEAF X0 O1", "LEAF X0 A0"), "output O node cannot drive input A"),
             (MODEL.replace("D MODEL LEAF X0 O1", "D MODEL LEAF X0 O1\nE MODEL LEAF X0 O1"), "Multiple writers"),
-            (MODEL.replace("R X0 O0 1k\nGROUND0", "R X0 O1 1k\nGROUND0"), "Matrix terminal"),
+            (MODEL.replace("R X0 O0 1k\nGROUND0", "R X0 O1 1k\nGROUND0"), "X or Y node connected to forwarded O"),
         ]:
             result = run(exe, bad, directory)
             assert result.returncode and message in result.stdout + result.stderr, (result.stdout, result.stderr)

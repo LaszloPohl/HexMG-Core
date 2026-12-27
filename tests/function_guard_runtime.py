@@ -46,7 +46,9 @@ def main():
             data = path.read_bytes()
             values = list(struct.unpack('<'+'d'*((len(data)-80)//8), data[80:]))
         ok = p.returncode == 1 and not path.exists() and error.lower().encode() in p.stderr.lower() if error else p.returncode == 0
-        if expected is not None:
+        if isinstance(expected, tuple):
+            ok &= tuple(values) == expected
+        elif expected is not None:
             ok &= len(values)==1 and math.isclose(values[0],expected,rel_tol=1e-7,abs_tol=1e-9)
         cases.append(dict(name=name, passed=bool(ok), exit_code=p.returncode, values=values, stderr=p.stderr.decode(errors='replace')))
         print(name, 'PASS' if ok else 'FAIL', flush=True)
@@ -128,7 +130,10 @@ def main():
     nested[pos:pos]=['.FUNCTION WRAP P=3 V=0','THK0 RET P0 P1 P2','.END FUNCTION WRAP']
     nested=[s.replace('F=THK0(', 'F=WRAP(') for s in nested]
     run('nested_invalid',nested,error='finite and positive')
-    run('guarded_ac', [s.replace('.RUN circuit DC INITIAL','.RUN circuit AC F=1') for s in deck()], error='DC/time steps only')
+    def ac(k):
+        return [s.replace('.RUN circuit DC INITIAL','.RUN circuit AC F=1') for s in deck(k=k)]
+    run('guarded_ac', ac(2), (0., 0.))
+    run('guarded_ac_invalid', ac(-1), error='finite and positive')
     result={'solver':str(exe),'sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'passed':sum(c['passed'] for c in cases),'total':len(cases),'cases':cases}
     (root/'report.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     print(f"{result['passed']}/{result['total']} PASS")

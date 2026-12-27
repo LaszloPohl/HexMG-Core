@@ -13,6 +13,7 @@
 
 //***********************************************************************
 #include <cmath>
+#include <algorithm>
 #include "hmgCommon.h"
 #include "hmgException.h"
 #include "hmgFunctionGuard.h"
@@ -652,7 +653,7 @@ class HmgBuiltInFunction_POW final : public HmgFunction{
 public:
     HmgBuiltInFunction_POW() : HmgFunction{ 0, 2, 4, 0, 0 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
-        workField[index[0]] = pow(workField[index[2]], workField[index[3]]);
+        workField[index[0]] = realPower(workField[index[2]], workField[index[3]]);
         return 0;
     }
 };
@@ -664,7 +665,7 @@ class HmgBuiltInFunction_POWC final : public HmgFunction{
 public:
     HmgBuiltInFunction_POWC() : HmgFunction{ 0, 1, 3, 0, 1 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
-        workField[index[0]] = pow(workField[index[2]], line.value);
+        workField[index[0]] = realPower(workField[index[2]], line.value);
         return 0;
     }
 };
@@ -676,7 +677,7 @@ class HmgBuiltInFunction_CPOW final : public HmgFunction{
 public:
     HmgBuiltInFunction_CPOW() : HmgFunction{ 0, 1, 3, 0, 1 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
-        workField[index[0]] = pow(line.value, workField[index[2]]);
+        workField[index[0]] = realPower(line.value, workField[index[2]]);
         return 0;
     }
 };
@@ -689,7 +690,7 @@ public:
     HmgBuiltInFunction_SIGN() : HmgFunction{ 0, 1, 3, 0, 0 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
         rvt x = workField[index[2]];
-        workField[index[0]] = x == rvt0 ? rvt0 : (x < rvt0 ? -rvt1 : rvt1);
+        workField[index[0]] = x < 0.0 ? -1.0 : (x == 0.0 ? 0.0 : 1.0);
         return 0;
     }
 };
@@ -771,7 +772,7 @@ class HmgBuiltInFunction_LN final : public HmgFunction{
 public:
     HmgBuiltInFunction_LN() : HmgFunction{ 0, 1, 3, 0, 0 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
-        workField[index[0]] = log(workField[index[2]] < 1.0e-100 ? 1.0e-100 : workField[index[2]]);
+        workField[index[0]] = realLog(workField[index[2]]);
         return 0;
     }
 };
@@ -783,7 +784,7 @@ class HmgBuiltInFunction_LOG final : public HmgFunction{
 public:
     HmgBuiltInFunction_LOG() : HmgFunction{ 0, 2, 4, 0, 0 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
-        workField[index[0]] = log(workField[index[3]] < 1.0e-100 ? 1.0e-100 : workField[index[3]]) / log(workField[index[2]]);
+        workField[index[0]] = realLog(workField[index[3]]) / std::log(workField[index[2]]);
         return 0;
     }
 };
@@ -795,7 +796,7 @@ class HmgBuiltInFunction_CLOG final : public HmgFunction{
 public:
     HmgBuiltInFunction_CLOG() : HmgFunction{ 0, 1, 3, 0, 1 } {}
     int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
-        workField[index[0]] = log(workField[index[2]] < 1.0e-100 ? 1.0e-100 : workField[index[2]]) / log(line.value);
+        workField[index[0]] = realLog(workField[index[2]]) / std::log(line.value);
         return 0;
     }
 };
@@ -1075,6 +1076,15 @@ public:
         workField[index[0]] = sqrt(dx * dx + dy * dy + dz * dz);
         return 0;
     }
+};
+
+
+//***********************************************************************
+class HmgBuiltInFunction_Wave final : public HmgFunction {
+//***********************************************************************
+public:
+    HmgBuiltInFunction_Wave() : HmgFunction{ 0, 0, 2, 0, 0 } {}
+    int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams) const noexcept override;
 };
 
 
@@ -3025,6 +3035,7 @@ inline HgmFunctionStorage::HgmFunctionStorage() {
     builtInFunctions[builtInFunctionType::bift_VLENGTH3] = std::make_unique<HmgBuiltInFunction_VLENGTH3>();
     builtInFunctions[builtInFunctionType::bift_DISTANCE2] = std::make_unique<HmgBuiltInFunction_DISTANCE2>();
     builtInFunctions[builtInFunctionType::bift_DISTANCE3] = std::make_unique<HmgBuiltInFunction_DISTANCE3>();
+    builtInFunctions[builtInFunctionType::bift_WAVE] = std::make_unique<HmgBuiltInFunction_Wave>();
     builtInFunctions[builtInFunctionType::bift_GT] = std::make_unique<HmgBuiltInFunction_GT>();
     builtInFunctions[builtInFunctionType::bift_ST] = std::make_unique<HmgBuiltInFunction_ST>();
     builtInFunctions[builtInFunctionType::bift_GE] = std::make_unique<HmgBuiltInFunction_GE>();

@@ -458,8 +458,9 @@ class ReadALine {
     // Raw access is used only for OPTIONAL framing; ordinary input keeps its
     // historical apostrophe handling.
     int getChar() {
-        const int ch = getRawChar();
-        return ch == '\'' ? getChar() : ch;
+    //***********************************************************************
+        const int ret = getRawChar();
+        return ret == '\'' ? getChar() : ret; // removes ' from the input
     }
     int peekRawChar(unsigned offset) const {
         const unsigned available = buffer1->elementNum - buffer1->index;

@@ -700,8 +700,7 @@ public:
             cplx V = N[0]->getValueAC() - N[1]->getValueAC();
             IAC = componentValue.getValueDC() * V; // componentValue.getValueDC() !
 
-            // First-order change of G*V^2 about the DC operating point.
-            const rvt voltageDC = N[0]->getValueDC() - N[1]->getValueDC();
+            crvt voltageDC = N[0]->getValueDC() - N[1]->getValueDC();
             PAC = 2 * voltageDC * IAC;
             cplx P1 = PAC * share.get();
             cplx P2 = PAC - P1;
@@ -1249,6 +1248,58 @@ public:
 
 
 //***********************************************************************
+inline rvt getGeneratorValue(const std::vector<CDParam>& pars, siz functionBase, const Param* dc = nullptr) {
+//***********************************************************************
+    crvt timeStepStop = SimControl::timeStepStop.getValueDC();
+
+    // DC
+
+    if (pars.size() <= functionBase) {
+        if (!dc) return rvt0;
+        return dc[functionBase == 1 || timeStepStop == 0 ? 0 : 1].get();
+    }
+
+    // function
+
+    crvt t = SimControl::dt.getValueDC() > 0 ? timeStepStop : 0;
+    if (pars[functionBase].value == (int)wtSine) { // SINE
+        rvt timeInPeriod = (std::max)(rvt0, t - pars[functionBase + 4].value); // 0 before the delay
+        if (pars[functionBase + 7].value > 0) // if cycle number is set, the end value kept after the end of the sine part
+            timeInPeriod = (std::min)(timeInPeriod, pars[functionBase + 7].value / pars[functionBase + 3].value);
+        return pars[functionBase + 1].value + pars[functionBase + 2].value * std::exp(-pars[functionBase + 5].value * timeInPeriod)
+            * std::sin(2 * hmgPi * pars[functionBase + 3].value * timeInPeriod + hmgPi * pars[functionBase + 6].value / 180);
+    }
+    else if (pars[functionBase].value == (int)wtPulse) { // PULSE
+        if (t < pars[functionBase + 3].value) // delay
+            return pars[functionBase + 1].value;
+        if (pars[functionBase + 8].value > 0 && t >= pars[functionBase + 3].value + pars[functionBase + 8].value * pars[functionBase + 7].value)
+            return pars[functionBase + 1].value; // end value
+        crvt timeInPeriod = std::fmod(t - pars[functionBase + 3].value, pars[functionBase + 7].value);
+        if (timeInPeriod < pars[functionBase + 4].value) // rising edge
+            return pars[functionBase + 1].value + (pars[functionBase + 2].value - pars[functionBase + 1].value) * timeInPeriod / pars[functionBase + 4].value;
+        rvt remainingTime = timeInPeriod - pars[functionBase + 4].value;
+        if (remainingTime < pars[functionBase + 6].value) // top
+            return pars[functionBase + 2].value;
+        remainingTime -= pars[functionBase + 6].value;
+        if (remainingTime < pars[functionBase + 5].value) // falling edge
+            return pars[functionBase + 2].value + (pars[functionBase + 1].value - pars[functionBase + 2].value) * remainingTime / pars[functionBase + 5].value;
+        return pars[functionBase + 1].value; // bottom
+    }
+    else if (pars[functionBase].value == (int)wtPWL) { // PWL: hold the end values outside the table.
+        if (t <= pars[functionBase + 1].value) return pars[functionBase + 2].value;
+        csiz n = pars.size() - functionBase - 1;
+        for (siz j = 2; j < n; j += 2)
+            if (t <= pars[functionBase + 1 + j].value) // linear interpolation
+                return std::lerp(pars[functionBase + j].value, pars[functionBase + j + 2].value,
+                    (t - pars[functionBase + j - 1].value) / (pars[functionBase + j + 1].value - pars[functionBase + j - 1].value));
+        return pars[functionBase + n].value;
+    }
+    else
+        throw hmgExcept("getGeneratorValue", "unsupported generator function type (%d)", (int)pars[functionBase].value);
+}
+
+
+//***********************************************************************
 class ComponentConstI : public Component_2Node {
 //***********************************************************************
 public:
@@ -1279,7 +1330,7 @@ public:
     //***********************************************************************
     using ComponentConstI::ComponentConstI;
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1300,9 +1351,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() 
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 4, param));
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1323,7 +1372,7 @@ public:
     //***********************************************************************
     using ComponentConstI::ComponentConstI;
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1344,9 +1393,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() * param[4].get()
-            : param[1].get() * param[4].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param) * param[4].get());
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1367,7 +1414,7 @@ public:
     //***********************************************************************
     using Component_2Node::Component_2Node;
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1395,9 +1442,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get()
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param));
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1447,7 +1492,7 @@ public:
     NodeVariable* getInternalNode([[maybe_unused]] siz nodeIndex) noexcept override final { return nullptr; }
     bool setComponentParam([[maybe_unused]] siz parIndex, [[maybe_unused]] ComponentAndControllerBase* ct) noexcept override { return false; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex < std::size(param)) param[parIndex] = par; }
     //************************** AC / DC functions *******************************
     void resetNodes([[maybe_unused]] bool isDC) noexcept override final {}
     void deleteD([[maybe_unused]] bool isDC) noexcept override final {}
@@ -1520,9 +1565,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get()
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 4, param));
     }
     //***********************************************************************
     rvt getJreducedDC([[maybe_unused]] uns y) const noexcept override { return rvt0; }
@@ -1531,7 +1574,7 @@ public:
     //***********************************************************************
         if (y > 1 || x < 2)
             return rvt0;
-        return (x == y + 2) ? componentValue.getValueDC() : -componentValue.getValueDC();
+        return (x == y + 2) ? -componentValue.getValueDC() : componentValue.getValueDC();
     }
     //***********************************************************************
     void calculateYiiDC() noexcept override {
@@ -1540,10 +1583,10 @@ public:
             return;
         if (N[2] == N[3])
             return;
-        if (N[0] == N[2]) N[0]->incYiiDC( componentValue.getValueDC());
-        if (N[0] == N[3]) N[0]->incYiiDC(-componentValue.getValueDC());
-        if (N[1] == N[2]) N[1]->incYiiDC(-componentValue.getValueDC());
-        if (N[1] == N[3]) N[1]->incYiiDC( componentValue.getValueDC());
+        if (N[0] == N[2]) N[0]->incYiiDC(-componentValue.getValueDC());
+        if (N[0] == N[3]) N[0]->incYiiDC( componentValue.getValueDC());
+        if (N[1] == N[2]) N[1]->incYiiDC( componentValue.getValueDC());
+        if (N[1] == N[3]) N[1]->incYiiDC(-componentValue.getValueDC());
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y > 1 ? 0 : (y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC()); }
@@ -1556,7 +1599,7 @@ public:
         crvt A = param[2].get();
         crvt Phi = param[3].get();
         ccplx S = cplx{ A * cos(Phi), A * sin(Phi) };
-        return (x == y + 2) ? S : -S;
+        return (x == y + 2) ? -S : S;
     }
     //***********************************************************************
     void calculateYiiAC() noexcept override {
@@ -1568,10 +1611,10 @@ public:
         crvt A = param[2].get();
         crvt Phi = param[3].get();
         ccplx S = cplx{ A * cos(Phi), A * sin(Phi) };
-        if (N[0] == N[2]) N[0]->incYiiAC( S);
-        if (N[0] == N[3]) N[0]->incYiiAC(-S);
-        if (N[1] == N[2]) N[1]->incYiiAC(-S);
-        if (N[1] == N[3]) N[1]->incYiiAC( S);
+        if (N[0] == N[2]) N[0]->incYiiAC(-S);
+        if (N[0] == N[3]) N[0]->incYiiAC( S);
+        if (N[1] == N[2]) N[1]->incYiiAC( S);
+        if (N[1] == N[3]) N[1]->incYiiAC(-S);
     }
     //***********************************************************************
     cplx getCurrentAC([[maybe_unused]] uns y) const noexcept override { return y > 1 ? cplx0 : (y == 0 ? IAC : -IAC); }
@@ -1644,7 +1687,7 @@ public:
     //************************** AC / DC functions *******************************
     bool isJacobianMXSymmetrical([[maybe_unused]] bool isDC)const noexcept override { return true; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { param = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override final { if (parIndex == 0) param = par; }
     //************************** AC / DC functions *******************************
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
@@ -1667,7 +1710,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(param.get() * N[2]->getValueDC());
+        componentValue.setValueDC(getGeneratorValue(def->params, 1, &param) * N[2]->getValueDC());
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1843,7 +1886,7 @@ public:
     NodeVariable* getInternalNode([[maybe_unused]] siz nodeIndex) noexcept override final { return nodeIndex == 0 ? N[2] : nullptr; }
     bool setComponentParam([[maybe_unused]] siz parIndex, [[maybe_unused]] ComponentAndControllerBase* ct) noexcept override { return false; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { if (parIndex < std::size(param)) param[parIndex] = par; }
     //***********************************************************************
     void setNode([[maybe_unused]] siz nodeIndex, NodeVariable* pNode)noexcept override {
     //***********************************************************************
@@ -1948,8 +1991,8 @@ public:
             switch (type) {
                 case rprProlongateU: N[2]->setValue0DC(coarseVgen->N[2]->getValue0DC()); break; // uh = uH
                 case rprRestrictU:   coarseVgen->N[2]->setValue0DC(N[2]->getValue0DC()); break; // uH = uh
-                case rprRestrictFDD: { // fH = R(fh) + dH – R(dh), ret: sum (dHi – R(dh)i)^2
-                        rvt diff = coarseVgen->N[2]->getDDC() - N[2]->getDDC();
+                case rprRestrictFDD: { // fH = R(fh) + R(dh) – dH, ret: sum (R(dh)i – dHi)^2
+                        rvt diff = N[2]->getDDC() - coarseVgen->N[2]->getDDC();
                         coarseVgen->N[2]->setFDC(N[2]->getFDC() + diff);
                         sumRet += diff * diff;
                     }
@@ -1962,8 +2005,8 @@ public:
             switch (type) {
                 case rprProlongateU: N[2]->setValue0AC(coarseVgen->N[2]->getValue0AC()); break; // uh = uH
                 case rprRestrictU:   coarseVgen->N[2]->setValue0AC(N[2]->getValue0AC()); break; // uH = uh
-                case rprRestrictFDD: { // fH = R(fh) + dH – R(dh), ret: sum (dHi – R(dh)i)^2
-                        cplx diff = coarseVgen->N[2]->getDAC() - N[2]->getDAC();
+                case rprRestrictFDD: { // fH = R(fh) + R(dh) – dH, ret: sum (R(dh)i – dHi)^2
+                        cplx diff = N[2]->getDAC() - coarseVgen->N[2]->getDAC();
                         coarseVgen->N[2]->setFAC(N[2]->getFAC() + diff);
                         sumRet = absSquare(diff);
                     }
@@ -1991,9 +2034,7 @@ public:
     //***********************************************************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() 
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param));
     }
     //***********************************************************************
     rvt getJreducedDC([[maybe_unused]] uns y) const noexcept override { 
@@ -2097,7 +2138,7 @@ public:
     NodeVariable* getInternalNode([[maybe_unused]] siz nodeIndex) noexcept override final { return nullptr; }
     bool setComponentParam([[maybe_unused]] siz parIndex, [[maybe_unused]] ComponentAndControllerBase* ct) noexcept override { return false; }
     //***********************************************************************
-    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { param[parIndex] = par; }
+    void setParam([[maybe_unused]] siz parIndex, const Param& par)noexcept override { if (parIndex < std::size(param)) param[parIndex] = par; }
     //***********************************************************************
     void setNode([[maybe_unused]] siz nodeIndex, NodeVariable* pNode)noexcept override {
     //***********************************************************************
@@ -2156,9 +2197,7 @@ public:
     //***********************************************************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() 
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param));
     }
     //***********************************************************************
     rvt getJreducedDC([[maybe_unused]] uns y) const noexcept override { return rvt0; }
@@ -2354,8 +2393,8 @@ public:
             switch (type) {
                 case rprProlongateU: N[2]->setValue0DC(coarseVgen->N[2]->getValue0DC()); break; // uh = uH
                 case rprRestrictU:   coarseVgen->N[2]->setValue0DC(N[2]->getValue0DC()); break; // uH = uh
-                case rprRestrictFDD: { // fH = R(fh) + dH – R(dh), ret: sum (dHi – R(dh)i)^2
-                        rvt diff = coarseVgen->N[2]->getDDC() - N[2]->getDDC();
+                case rprRestrictFDD: { // fH = R(fh) + R(dh) – dH, ret: sum (R(dh)i – dHi)^2
+                        rvt diff = N[2]->getDDC() - coarseVgen->N[2]->getDDC();
                         coarseVgen->N[2]->setFDC(N[2]->getFDC() + diff);
                         sumRet += diff * diff;
                     }
@@ -2368,8 +2407,8 @@ public:
             switch (type) {
                 case rprProlongateU: N[2]->setValue0AC(coarseVgen->N[2]->getValue0AC()); break; // uh = uH
                 case rprRestrictU:   coarseVgen->N[2]->setValue0AC(N[2]->getValue0AC()); break; // uH = uh
-                case rprRestrictFDD: { // fH = R(fh) + dH – R(dh), ret: sum (dHi – R(dh)i)^2
-                        cplx diff = coarseVgen->N[2]->getDAC() - N[2]->getDAC();
+                case rprRestrictFDD: { // fH = R(fh) + R(dh) – dH, ret: sum (R(dh)i – dHi)^2
+                        cplx diff = N[2]->getDAC() - coarseVgen->N[2]->getDAC();
                         coarseVgen->N[2]->setFAC(N[2]->getFAC() + diff);
                         sumRet = absSquare(diff);
                     }
@@ -2917,10 +2956,11 @@ public:
             externalNodes[0]->incDAC(IAC);
             externalNodes[1]->incDAC(-IAC);
             // d(V*I) = Vdc*dI + Idc*dV; no DC source or amplitude-squared term.
-            const rvt voltageDC = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
-            const cplx voltageAC = externalNodes[0]->getValueAC() - externalNodes[1]->getValueAC();
+
+            crvt voltageDC = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
+            ccplx voltageAC = externalNodes[0]->getValueAC() - externalNodes[1]->getValueAC();
             PAC = -voltageDC * IAC + componentCurrent.getValueDC() * voltageAC;
-            const cplx first = PAC * pars[0].get();
+            ccplx first = PAC * pars[0].get();
             externalNodes[2]->incDAC(first);
             externalNodes[3]->incDAC(PAC - first);
         }
@@ -3010,13 +3050,13 @@ public:
             }
             break;
             case 2: switch (x) {
-                case 0:  return A * ((dFv_per_dUi - 2 * G) * V + ig);
-                case 1:  return A * ((dFv_per_dUi + 2 * G) * V - ig);
+                case 0:  return  A * ((dFv_per_dUi - 2 * G) * V + ig);
+                case 1:  return  A * ((dFv_per_dUi + 2 * G) * V - ig);
                 default: return  A * dFv_per_dUi * V;
             }
             case 3: switch (x) {
-                case 0:  return B * ((dFv_per_dUi - 2 * G) * V + ig);
-                case 1:  return B * ((dFv_per_dUi + 2 * G) * V - ig);
+                case 0:  return  B * ((dFv_per_dUi - 2 * G) * V + ig);
+                case 1:  return  B * ((dFv_per_dUi + 2 * G) * V - ig);
                 default: return  B * dFv_per_dUi * V;
             }
         }
@@ -3436,10 +3476,11 @@ public:
             IMC = -IAC - externalNodes[2]->getValueAC();
             externalNodes[2]->incDAC(IMC);
             // d(V*I) = Vdc*dI + Idc*dV; no DC source or amplitude-squared term.
-            const rvt voltageDC = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
-            const cplx voltageAC = externalNodes[0]->getValueAC() - externalNodes[1]->getValueAC();
+
+            crvt voltageDC = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
+            ccplx voltageAC = externalNodes[0]->getValueAC() - externalNodes[1]->getValueAC();
             PAC = -voltageDC * IAC + componentCurrent.getValueDC() * voltageAC;
-            const cplx first = PAC * pars[0].get();
+            ccplx first = PAC * pars[0].get();
             externalNodes[3]->incDAC(first);
             externalNodes[4]->incDAC(PAC - first);
         }
@@ -3538,14 +3579,14 @@ public:
             // P=(G*V-F)*V. The Jacobian is minus the derivative of
             // the physical heat injected into X3/X4, including dV/dX1=-1.
             case 3: switch (x) {
-                case 0:  return A * ((dFv_per_dUi - 2 * G) * V + ig);
-                case 1:  return A * ((dFv_per_dUi + 2 * G) * V - ig);
-                default: return A * dFv_per_dUi * V;
+                case 0:  return  A * ((dFv_per_dUi - 2 * G) * V + ig);
+                case 1:  return  A * ((dFv_per_dUi + 2 * G) * V - ig);
+                default: return  A * dFv_per_dUi * V;
             }
             case 4: switch (x) {
-                case 0:  return B * ((dFv_per_dUi - 2 * G) * V + ig);
-                case 1:  return B * ((dFv_per_dUi + 2 * G) * V - ig);
-                default: return B * dFv_per_dUi * V;
+                case 0:  return  B * ((dFv_per_dUi - 2 * G) * V + ig);
+                case 1:  return  B * ((dFv_per_dUi + 2 * G) * V - ig);
+                default: return  B * dFv_per_dUi * V;
             }
         }
         return rvt0;
@@ -3971,14 +4012,9 @@ class ComponentSubCircuit final : public ComponentBase {
     uns version = 0; // buildOrReplace must be run if this->version != model->version
     bool isJacobianMXSymmetricalDC_ = false;
     bool isJacobianMXSymmetricalAC_ = false;
-    // Empty mapping is the identity for ordinary subcircuits.
-    std::vector<uns> outputRows;
-    uns forwardedOutputs = 0;
-    uns outputRow(uns port) const noexcept {
-        return outputRows.empty() ? port : outputRows[port];
-    }
-    void prepareOutputRows(const ModelSubCircuit& model);
     bool isContainedComponentWithInternalNode = false;
+    std::vector<uns> ONodeShifts;
+    uns forwardedONodes = 0;
     //*******     SUNRED     ************************************************
     hmgSunred sunred;
     std::vector<std::vector<uns>> externalNodesToComponents; // IONodes + NormalINodes: which components are connected to this node
@@ -3988,6 +4024,13 @@ class ComponentSubCircuit final : public ComponentBase {
     void backsubsDC();
     void forwsubsAC();
     void backsubsAC();
+    void setONodeShifts(const ModelSubCircuit & model);
+    //***********************************************************************
+    uns ONodeShift(uns oNodeIndex) const noexcept {
+    //***********************************************************************
+        return ONodeShifts.empty() ? oNodeIndex : ONodeShifts[oNodeIndex];
+
+    }
     //***********************************************************************
 public:
     void collectTimeState(TimeState& state) override {
@@ -4240,9 +4283,9 @@ public:
                     for (uns i = 0; i < NInternal; i++)
                         coarseSubckt->internalNodesAndVars[i].setValue0DC(internalNodesAndVars[i].getValue0DC());
                     break;
-                case rprRestrictFDD: // fH = R(fh) + dH – R(dh), ret: sum (dHi – R(dh)i)^2
+                case rprRestrictFDD: // fH = R(fh) + R(dh) – dH, ret: sum (R(dh)i – dHi)^2
                     for (uns i = 0; i < NInternal; i++) {
-                        rvt diff = coarseSubckt->internalNodesAndVars[i].getDDC() - internalNodesAndVars[i].getDDC();
+                        rvt diff = internalNodesAndVars[i].getDDC() - coarseSubckt->internalNodesAndVars[i].getDDC();
                         coarseSubckt->internalNodesAndVars[i].setFDC(internalNodesAndVars[i].getFDC() + diff);
                         sumRet += diff * diff;
                     }
@@ -4267,9 +4310,9 @@ public:
                     for (uns i = 0; i < NInternal; i++)
                         coarseSubckt->internalNodesAndVars[i].setValue0AC(internalNodesAndVars[i].getValue0AC());
                     break;
-                case rprRestrictFDD: // fH = R(fh) + dH – R(dh), ret: sum (dHi – R(dh)i)^2
+                case rprRestrictFDD: // fH = R(fh) + R(dh) – dH, ret: sum (R(dh)i – dHi)^2
                     for (uns i = 0; i < NInternal; i++) {
-                        cplx diff = coarseSubckt->internalNodesAndVars[i].getDAC() - internalNodesAndVars[i].getDAC();
+                        cplx diff = internalNodesAndVars[i].getDAC() - coarseSubckt->internalNodesAndVars[i].getDAC();
                         coarseSubckt->internalNodesAndVars[i].setFAC(internalNodesAndVars[i].getFAC() + diff);
                         sumRet += absSquare(diff);
                     }
@@ -4348,7 +4391,7 @@ public:
             if(internalNodesAndVars[i].extension && !internalNodesAndVars[i].isGnd) nodes.push_back(&internalNodesAndVars[i]);
         // O ports are reduced here, but stored in externalNodes, not internalNodesAndVars.
         for(uns i=0;i<model.getN_O_Nodes();++i) {
-            if(outputRow(i)==unsMax) continue; // Collected by its writer.
+            if(ONodeShift(i)==unsMax) continue; // Collected by its writer.
             auto* node=externalNodes[model.getN_Start_Of_O_Nodes()+i];
             if(node->extension && !node->isGnd) nodes.push_back(node);
         }
@@ -4423,10 +4466,10 @@ public:
     //***********************************************************************
         const ModelSubCircuit& model = static_cast<const ModelSubCircuit&>(*pModel);
         if (isNoAlpha)
-            for (uns i = 0; i < nInternalNodesAndVars; i++) // Includes locally owned, unconnected O ports.
+            for (uns i = 0; i < nInternalNodesAndVars; i++) // the connected ONodes come from outside, unconnected O nodes accepted here
                 internalNodesAndVars[i].setValueAcceptedNoAlphaDC();
         else {
-            for (uns i = 0; i < nInternalNodesAndVars; i++) // Includes locally owned, unconnected O ports.
+            for (uns i = 0; i < nInternalNodesAndVars; i++) // the connected ONodes come from outside, unconnected O nodes accepted here
                 internalNodesAndVars[i].setValueAcceptedDC();
         }
         for (auto& comp : components)
@@ -4491,7 +4534,7 @@ public:
     void acceptIterationAndStepAC() noexcept override { // sunred and multigrid
     // TO PARALLEL
     //***********************************************************************
-        for (uns i = 0; i < nInternalNodesAndVars; i++) // Includes locally owned, unconnected O ports.
+        for (uns i = 0; i < nInternalNodesAndVars; i++) // the connected ONodes come from outside, unconnected O nodes accepted here
             internalNodesAndVars[i].setValueAcceptedAC();
         for (auto& comp : components)
             if (comp->isEnabled) comp->acceptIterationAndStepAC();
@@ -4672,7 +4715,7 @@ public:
         const bool isSymm = pSubCircuit->isJacobianMXSymmetrical(true);
         cuns Arow = model.getN_X_Nodes();
         cuns Acol = Arow + (isSymm ? 0 : model.getN_Y_Nodes());
-        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedOutputs;
+        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedONodes;
         YRED.resize_if_needed(Arow, Acol, isSymm);
         JRED.resize_if_needed(Arow);
         YAwork.resize_if_needed(Arow, Acol, isSymm);
@@ -4724,7 +4767,7 @@ public:
         const bool isSymm = pSubCircuit->isJacobianMXSymmetrical(false);
         cuns Arow = model.getN_X_Nodes();
         cuns Acol = Arow + (isSymm ? 0 : model.getN_Y_Nodes());
-        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedOutputs;
+        cuns Browcol = model.getN_N_Nodes() + model.getN_O_Nodes() - pSubCircuit->forwardedONodes;
         YRED.resize_if_needed(Arow, Acol, isSymm);
         JRED.resize_if_needed(Arow);
         YA.resize_if_needed(Arow, Acol, isSymm);

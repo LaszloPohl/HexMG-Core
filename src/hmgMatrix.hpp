@@ -35,14 +35,13 @@ template<typename datatype> class matrix {
     vektor< vektor<datatype> > rows;
     unsigned row, col;
     bool is_symm;
-    // A small nonzero pivot is not singular. A fixed absolute floor made
-    // weakly conducting networks depend on their unit/geometry scale and
-    // even discarded the sign of a negative pivot. Keep the historical
-    // exact-zero fallback only; this is not a new singular-system solver.
-    static datatype pivot_reciprocal(const datatype& pivot) noexcept {
-        return pivot == datatype(0.0) ? datatype(1e20f) : datatype(1.0) / pivot;
-    }
     //***********************************************************************
+
+    //***********************************************************************
+    static datatype pivot_reciprocal(const datatype& pivot) noexcept {
+    //***********************************************************************
+       return pivot == datatype(0.0) ? datatype(1e20f) : datatype(1.0) / pivot;
+    }
 
     //***********************************************************************
     void set_rows() {

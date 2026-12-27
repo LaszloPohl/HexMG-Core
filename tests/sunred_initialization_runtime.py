@@ -7,6 +7,10 @@ from pathlib import Path
 p=argparse.ArgumentParser();p.add_argument('--solver',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--repeats',type=int,default=40)
 a=p.parse_args();exe=a.solver.resolve(strict=True);root=a.output.resolve();root.mkdir(parents=True,exist_ok=False)
 fixture=(Path(__file__).parent/'fixtures/sunred_initialization_coupled.hmg').read_text()
+# A full initial Newton update would evaluate ETC0 at -209 C, outside
+# the positive-conductivity domain. Limit voltage updates, keeping the
+# thermal law, guard, convergence tolerances and independent root intact.
+fixture=fixture.replace('MAX_ITERATIONS 100','MAX_ITERATIONS 100\nNEWTON_FORWARD_LIMIT circuit CELL.N1 R0 1')
 lo,hi=25.,1000.
 for _ in range(100):
  t=(lo+hi)/2;power=400/(1+.02*(t-25))+.5;surface=t-power/20

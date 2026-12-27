@@ -45,19 +45,25 @@ uns curretIterN = 0;
 
 //***********************************************************************
 // The legacy defect metric is intentionally retained: it is not relative.
-static rvt defectError(const ComponentBase::DefectCollector& d) {
+static inline rvt defectError(const ComponentBase::DefectCollector& d) {
+//***********************************************************************
     const rvt e = (d.nodeNum == 0 ? rvt0 : d.sumDefect / d.nodeNum) + d.maxDefect;
     if (!(std::isfinite(e) && e >= rvt0))
         throw hmgExcept("defectError", "Non-finite or invalid iteration defect");
     return e;
 }
 
-static void requireValidErr(rvt e) {
+
+//***********************************************************************
+static inline void requireValidErr(rvt e) {
+//***********************************************************************
     if (!(std::isfinite(e) && e > rvt0))
         throw hmgExcept("requireValidErr", "ERR must be finite and positive: %g", e);
 }
 
-static void requireConverged(rvt e, rvt limit) {
+
+//***********************************************************************
+static inline void requireConverged(rvt e, rvt limit) {
     if (!(std::isfinite(e) && e <= limit))
         throw ConvergenceFailure("requireConverged", "Did not converge: error=%g, ERR=%g", e, limit);
 }
@@ -213,78 +219,109 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
 }
 
 void Simulation::runDC(uns requestedIterations) {
-    bench_now("start DC");
-    if(optimization::relativeConvergence) { runRelativeDC(false,requestedIterations); return; }
-    if (requestedIterations == 0) requireValidErr(err);
+//***********************************************************************
+    if (optimization::relativeConvergence) {
+        runRelativeDC(false, requestedIterations);
+        return;
+    }
+    if (requestedIterations == 0)
+        requireValidErr(err);
+
     curretIterN = 0;
-    auto* component = CircuitStorage::getInstance().fullCircuitInstances[fullCircuitID].component.get();
+    CircuitStorage& gc = CircuitStorage::getInstance();
+
+    bench_now("start DC");
     CircuitStorage::CalculateControllersDC(fullCircuitID);
     bench_now("CalculateControllersDC");
     CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
     bench_now("CalculateValuesAndCurrentsDC");
     CircuitStorage::ForwsubsBacksubsDC(fullCircuitID);
+    ComponentBase::DefectCollector firstVoltageDefect =
+        gc.fullCircuitInstances[fullCircuitID].component->collectVoltageDefectDC();
     bench_now("ForwsubsBacksubsDC");
-    // Corrections must be sampled before AcceptIterationDC clears them.
-    const rvt firstVoltageError = defectError(component->collectVoltageDefectDC());
     CircuitStorage::AcceptIterationDC(fullCircuitID);
     bench_now("AcceptIterationDC");
-    ++curretIterN;
+
+    curretIterN++;
+
     CircuitStorage::CalculateControllersDC(fullCircuitID);
     bench_now("CalculateControllersDC");
     CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
     bench_now("CalculateValuesAndCurrentsDC");
-    rvt max_error = firstVoltageError + defectError(component->collectCurrentDefectDC());
-    if (!std::isfinite(max_error)) throw hmgExcept("Simulation::runDC", "Non-finite first iteration");
-    // Preserve the legacy complete-solve bound: one initial + 100 loop updates.
-    // A positive request instead means exactly that many TOTAL updates.
-    bench_now("Initial DC residual");
-    for (uns i = 0; requestedIterations != 0
-        ? i < requestedIterations - 1
-        : (i == 0 || max_error > err) && curretIterN < (optimization::maxIterations ? optimization::maxIterations : 101u); ++i) {
+
+    rvt max_error = defectError(firstVoltageDefect) +
+        defectError(gc.fullCircuitInstances[fullCircuitID].component->collectCurrentDefectDC());
+    if (!std::isfinite(max_error))
+        throw hmgExcept("Simulation::runDC", "Non-finite first iteration");
+
+    for (uns i = 0; requestedIterations != 0 ? i < requestedIterations - 1 : (i == 0 || max_error > err) &&
+        curretIterN < (optimization::maxIterations ? optimization::maxIterations : 101u); i++) {
         CircuitStorage::ForwsubsBacksubsDC(fullCircuitID);
-        const rvt vErr = defectError(component->collectVoltageDefectDC());
+        ComponentBase::DefectCollector v = gc.fullCircuitInstances[fullCircuitID].component->collectVoltageDefectDC();
         CircuitStorage::AcceptIterationDC(fullCircuitID);
-        ++curretIterN;
+        curretIterN++;
         CircuitStorage::CalculateControllersDC(fullCircuitID);
         CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
-        const rvt cErr = defectError(component->collectCurrentDefectDC());
+        ComponentBase::DefectCollector c = gc.fullCircuitInstances[fullCircuitID].component->collectCurrentDefectDC();
+
+        rvt cErr = defectError(c);
+        rvt vErr = defectError(v);
         max_error = cErr + vErr;
-        if (!std::isfinite(max_error)) throw hmgExcept("Simulation::runDC", "Non-finite iteration");
-        std::cout << "Iter " << (i + 1) << "    error = " << max_error
-                  << "    I error = " << cErr << "    V error = " << vErr << std::endl;
+        if (!std::isfinite(max_error))
+            throw hmgExcept("Simulation::runDC", "Non-finite iteration");
+        std::cout << "Iter " << (i + 1) << "    error = " << max_error << "    I error = " << cErr << "    V error = " << vErr << std::endl;
+#ifdef HMG_DEBUGPRINT
+        std::cout << std::endl;
+        gc.fullCircuitInstances[fullCircuitID].component->printNodeValueDC(0);
+#endif
         bench_now("iteration");
     }
-    if (requestedIterations == 0) requireConverged(max_error, err);
+
+    if (requestedIterations == 0)
+        requireConverged(max_error, err);
+
     CircuitStorage::AcceptStepDC(fullCircuitID);
     circuitsWithDCState.insert(fullCircuitID);
 }
 
+//***********************************************************************
 void Simulation::runTimeStep(uns requestedIterations) {
-    if(optimization::relativeConvergence) { runRelativeDC(true,requestedIterations); return; }
-    if (requestedIterations == 0) requireValidErr(err);
+//***********************************************************************
+    if (optimization::relativeConvergence) {
+        runRelativeDC(true, requestedIterations);
+        return;
+    }
+    if (requestedIterations == 0)
+        requireValidErr(err);
     curretIterN = 0;
-    rvt max_error = 0;
-    auto* component = CircuitStorage::getInstance().fullCircuitInstances[fullCircuitID].component.get();
-    for (uns i = 0; requestedIterations != 0
-        ? i < requestedIterations
-        : (i == 0 || max_error > err) && i < (optimization::maxIterations ? optimization::maxIterations : 100u); ++i) {
+    rvt max_error = 1000.0 * err;
+    CircuitStorage& gc = CircuitStorage::getInstance();
+    for (uns i = 0; requestedIterations != 0 ? i < requestedIterations : (i == 0 || max_error > err) &&
+        i < (optimization::maxIterations ? optimization::maxIterations : 100u); i++) {
         CircuitStorage::CalculateControllersDC(fullCircuitID);
         CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
-        const rvt cErr = defectError(component->collectCurrentDefectDC());
+        ComponentBase::DefectCollector c = gc.fullCircuitInstances[fullCircuitID].component->collectCurrentDefectDC();
         CircuitStorage::ForwsubsBacksubsDC(fullCircuitID);
-        const rvt vErr = defectError(component->collectVoltageDefectDC());
+        ComponentBase::DefectCollector v = gc.fullCircuitInstances[fullCircuitID].component->collectVoltageDefectDC();
         CircuitStorage::AcceptIterationDC(fullCircuitID);
-        ++curretIterN;
-        max_error = cErr + vErr;
-        if (!std::isfinite(max_error)) throw hmgExcept("Simulation::runTimeStep", "Non-finite iteration");
+        curretIterN++;
+        max_error = defectError(c) + defectError(v);
+        if (!std::isfinite(max_error))
+            throw hmgExcept("Simulation::runTimeStep", "Non-finite iteration");
         std::cout << "    error = " << max_error << std::endl;
     }
-    if (requestedIterations == 0) requireConverged(max_error, err);
-    // Refresh currents while capacitor history still refers to the old step.
+
+    if (requestedIterations == 0)
+        requireConverged(max_error, err);
+
     CircuitStorage::CalculateControllersDC(fullCircuitID);
     CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
-    (void)defectError(component->collectCurrentDefectDC());
+    (void)defectError(gc.fullCircuitInstances[fullCircuitID].component->collectCurrentDefectDC());
     CircuitStorage::AcceptStepDC(fullCircuitID);
+#ifdef HMG_DEBUGPRINT
+    std::cout << std::endl;
+    gc.fullCircuitInstances[fullCircuitID].component->printNodeValueDC(0);
+#endif
 }
 
 void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization::AdaptiveVoltage& control) {

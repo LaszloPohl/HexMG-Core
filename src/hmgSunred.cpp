@@ -22,11 +22,7 @@ void SunredTreeNode::loadLeafDataFromSubcircuit(ComponentBase* src, ComponentSub
     srcComponent = src;
     srcCell2 = srcCell1 = nullptr;
     CNodeIndex.clear();
-    // Only X/Y terminals belong to the reduced admittance matrix. A ports
-    // carry controller values, which may refer to a parent's B variable.
-    // O ports are the child's internally reduced nodes, not matrix terminals.
-    cuns ncSiz = srcComponent->getModel().getN_X_Nodes()
-        + srcComponent->getModel().getN_Y_Nodes();
+    cuns ncSiz = srcComponent->getModel().getN_X_Nodes() + srcComponent->getModel().getN_Y_Nodes();
     for (uns i = 0; i < ncSiz; i++) {
         const auto& node = srcComponent->def->nodesConnectedTo[i];
         if (node.type == CDNodeType::cdntInternal)
@@ -163,14 +159,13 @@ template<class Real> void SunredTreeNode::forwsubsDCTyped(ComponentSubCircuit* p
     //***********************************************************************
     if (srcComponent != nullptr) { // leaf
     //***********************************************************************
-        bool isChanged = !initializedDC;
+        bool isChanged = !isInitializedDC;
         if (Asiz == Csiz) { // only single nodes
             for (uns y = 0; y < Csiz; y++)
                 for (uns x = isSymmDC ? y : 0; x < Csiz; x++) {
-                    const auto value = srcComponent->getYDC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
-                    // A new matrix has no cached value to compare against.
-                    if (!initializedDC) dc->YRED.get_elem(y, x) = value;
-                    else isChanged = dc->YRED.refresh_unsafe(y, x, value) || isChanged;
+                    crvt YDC = srcComponent->getYDC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
+                    if (!isInitializedDC) dc->YRED.get_elem(y, x) = YDC;
+                    else isChanged = dc->YRED.refresh_unsafe(y, x, YDC) || isChanged;
                 }
             for (uns x = 0; x < Csiz; x++) {
                 dc->JRED[x] = srcComponent->getJreducedDC(CNodeIndex[x].componentTerminalIndex);
@@ -182,10 +177,9 @@ template<class Real> void SunredTreeNode::forwsubsDCTyped(ComponentSubCircuit* p
             
             for (uns y = 0; y < Csiz; y++)
                 for (uns x = isSymmDC ? y : 0; x < Csiz; x++) {
-                    const auto value = srcComponent->getYDC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
-                    // A new matrix has no cached value to compare against.
-                    if (!initializedDC) dc->leaf->YA.get_elem(y, x) = value;
-                    else isChanged = dc->leaf->YA.refresh_unsafe(y, x, value) || isChanged;
+                    crvt YDC = srcComponent->getYDC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
+                    if (!isInitializedDC) dc->leaf->YA.get_elem(y, x) = YDC;
+                    else isChanged = dc->leaf->YA.refresh_unsafe(y, x, YDC) || isChanged;
                 }
             for (uns x = 0; x < Csiz; x++) {
                 dc->leaf->JA[x] = srcComponent->getJreducedDC(CNodeIndex[x].componentTerminalIndex);
@@ -218,7 +212,7 @@ template<class Real> void SunredTreeNode::forwsubsDCTyped(ComponentSubCircuit* p
         // sorting of admittances
         //***********************************************************************
 
-        if (!initializedDC || srcCell1->isChangedDC || srcCell2->isChangedDC) {
+        if (srcCell1->isChangedDC || srcCell2->isChangedDC || !isInitializedDC) {
 
             isChangedDC = true;
             dc->YRED.zero_unsafe();
@@ -645,7 +639,8 @@ template<class Real> void SunredTreeNode::forwsubsDCTyped(ComponentSubCircuit* p
         }
 
     } // else: empty node, belongs to a disabled component, nothing to do
-    initializedDC = true;
+
+    isInitializedDC = true;
 }
 
 
@@ -658,14 +653,13 @@ void SunredTreeNode::forwsubsAC(ComponentSubCircuit* pSrc) {
     //***********************************************************************
     if (srcComponent != nullptr) { // leaf
     //***********************************************************************
-        bool isChanged = !initializedAC;
+        bool isChanged = !isInitializedAC;
         if (Asiz == Csiz) { // only single nodes
             for (uns y = 0; y < Csiz; y++)
                 for (uns x = isSymmAC ? y : 0; x < Csiz; x++) {
-                    const auto value = srcComponent->getYAC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
-                    // A new matrix has no cached value to compare against.
-                    if (!initializedAC) ac->YRED.get_elem(y, x) = value;
-                    else isChanged = ac->YRED.refresh_unsafe(y, x, value) || isChanged;
+                    ccplx YAC = srcComponent->getYAC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
+                    if (!isInitializedAC) ac->YRED.get_elem(y, x) = YAC;
+                    else isChanged = ac->YRED.refresh_unsafe(y, x, YAC) || isChanged;
                 }
             for (uns x = 0; x < Csiz; x++) {
                 ac->JRED[x] = srcComponent->getJreducedAC(CNodeIndex[x].componentTerminalIndex);
@@ -677,10 +671,9 @@ void SunredTreeNode::forwsubsAC(ComponentSubCircuit* pSrc) {
             
             for (uns y = 0; y < Csiz; y++)
                 for (uns x = isSymmAC ? y : 0; x < Csiz; x++) {
-                    const auto value = srcComponent->getYAC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
-                    // A new matrix has no cached value to compare against.
-                    if (!initializedAC) ac->leaf->YA.get_elem(y, x) = value;
-                    else isChanged = ac->leaf->YA.refresh_unsafe(y, x, value) || isChanged;
+                    ccplx YAC = srcComponent->getYAC(CNodeIndex[y].componentTerminalIndex, CNodeIndex[x].componentTerminalIndex);
+                    if (!isInitializedAC) ac->leaf->YA.get_elem(y, x) = YAC;
+                    else isChanged = ac->leaf->YA.refresh_unsafe(y, x, YAC) || isChanged;
                 }
             for (uns x = 0; x < Csiz; x++) {
                 ac->leaf->JA[x] = srcComponent->getJreducedAC(CNodeIndex[x].componentTerminalIndex);
@@ -713,7 +706,7 @@ void SunredTreeNode::forwsubsAC(ComponentSubCircuit* pSrc) {
         // sorting of admittances
         //***********************************************************************
 
-        if (!initializedAC || srcCell1->isChangedAC || srcCell2->isChangedAC) {
+        if (srcCell1->isChangedAC || srcCell2->isChangedAC || !isInitializedAC) {
 
             isChangedAC = true;
             ac->YRED.zero_unsafe();
@@ -1106,7 +1099,7 @@ void SunredTreeNode::forwsubsAC(ComponentSubCircuit* pSrc) {
         else {
             if (isChangedAC) {
                 if (Bsiz == 1) {
-                    ac->calc->NZBXA.math_1_ninv_mulT(ac->calc->YB_NZB, ac->calc->XAT); // nonsymmetric: retained-to-eliminated and reverse blocks differ
+                    ac->calc->NZBXA.math_1_ninv_mulT(ac->calc->YB_NZB, ac->calc->XAT);
                     ac->YRED.math_1_add_mul(ac->YRED, ac->calc->XB, ac->calc->NZBXA);
                 }
                 else if (Bsiz == 2) {
@@ -1140,7 +1133,8 @@ void SunredTreeNode::forwsubsAC(ComponentSubCircuit* pSrc) {
         }
 
     } // else: empty node, belongs to a disabled component, nothing to do
-    initializedAC = true;
+
+    isInitializedAC = true;
 }
 
 

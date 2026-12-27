@@ -108,6 +108,7 @@ FileFunctionNameID biftNameID[] = {
     { "VLENGTH3",	bift_VLENGTH3 },
     { "DISTANCE2",	bift_DISTANCE2 },
     { "DISTANCE3",	bift_DISTANCE3 },
+    { "WAVE",	bift_WAVE },
     { "GT",	    bift_GT },
     { "ST", 	bift_ST },
     { "GE",	    bift_GE },
@@ -270,6 +271,105 @@ std::string getPath(const std::string& fileNameWithPath) {
     if (separator == 0)
         return std::string{ "" };
     return fileNameWithPath.substr(0, separator + 1);
+}
+
+
+//***********************************************************************
+void readWave(HMGFileComponentInstanceLine& pxline, LineTokenizer& tok, const char* fileName, uns firstLine, const char* line) {
+// Reads the generator waveform data: SINE, PULSE, PWL
+//***********************************************************************
+
+    // wave type
+
+    const char* token = tok.getActToken();
+    const waveType wavTyp =   strcmp(token, "SINE" ) == 0 ? wtSine
+                            : strcmp(token, "PULSE") == 0 ? wtPulse
+                            : strcmp(token, "PWL"  ) == 0 ? wtPWL
+                            : wtNone;
+
+    if (wavTyp == wtNone || !tok.isSepOpeningBracket)
+        throw hmgExcept("readWave", "Expected SINE, PULSE or PWL in %s, line %u: %s", fileName, firstLine, line);
+
+    // read wave parameters
+
+    std::vector<rvt> wParams;
+
+    do {
+        const char* text = tok.getNextToken(fileName, firstLine);
+        rvt x = 0;
+        if (!spiceTextToRvt(text, x) || !std::isfinite(x))
+            throw hmgExcept("readWave", "Invalid waveform number (%s) in %s, line %u: %s", text, fileName, firstLine, line);
+        wParams.push_back(x);
+    } while (!tok.isSepClosingBracket);
+
+    tok.skipSeparatorsAndSetIsSeparators();
+
+    if (wavTyp == wtSine) {
+        if (wParams.size() < 3 || wParams.size() > 7)
+            throw hmgExcept("readWave", "SINE needs 3 to 7 numbers in %s, line %u: %s", fileName, firstLine, line);
+        wParams.resize(7, 0);
+        if (wParams[2] <= 0 || wParams[3] < 0 || wParams[4] < 0 || wParams[6] < 0)
+            throw hmgExcept("readWave", "Invalid SINE frequency, delay, decay or count in %s, line %u: %s", fileName, firstLine, line);
+    }
+    else if (wavTyp == wtPulse) {
+        if (wParams.size() != 7 && wParams.size() != 8)
+            throw hmgExcept("readWave", "PULSE needs 7 or 8 numbers in %s, line %u: %s", fileName, firstLine, line);
+        wParams.resize(8, 0);
+        if (wParams[7] < 0 || wParams[7] != std::trunc(wParams[7]))
+            throw hmgExcept("readWave", "PULSE Ncycles must be a nonnegative integer in %s, line %u: %s", fileName, firstLine, line);
+        constexpr rvt eps = 8 * std::numeric_limits<rvt>::epsilon();
+        if (wParams[2] < 0 || wParams[3] < 0 || wParams[4] < 0 || wParams[5] < 0 ||
+            wParams[6] <= 0 || wParams[3] + wParams[4] + wParams[5] > wParams[6] * (1 + eps))
+            throw hmgExcept("readWave", "Invalid PULSE timing in %s, line %u: %s", fileName, firstLine, line);
+    }
+    else if (wavTyp == wtPWL) {
+        if (wParams.size() < 4 || wParams.size() % 2 != 0)
+            throw hmgExcept("readWave", "PWL requires pairs in %s, line %u: %s", fileName, firstLine, line);
+        for (siz j = 2; j < wParams.size(); j += 2)
+            if (wParams[j] <= wParams[j - 2])
+                throw hmgExcept("readWave", "PWL times must increase in %s, line %u: %s", fileName, firstLine, line);
+    }
+    else
+        throw hmgExcept("readWave", "Unknown waveTyp value (%d)", (int)wavTyp);
+
+    // read and store the other params
+
+    cuns modelIndex = pxline.modelIndex;
+    const bool isVoltage = modelIndex == bimtConstV || modelIndex == bimtConstVIB || modelIndex == bimtConstVIN;
+    const bool isAC = isVoltage || modelIndex == bimtConstI_1 || modelIndex == bimtConstI_2 || modelIndex == bimtConst_V_Controlled_I;
+    if (modelIndex == bimtConstI_2)
+        pxline.params[4].value = 1;
+    bool seen[5]{};
+    while (!tok.isSepEOL) {
+
+        // param name
+
+        const char* parName = tok.getNextToken(fileName, firstLine);
+        uns index = 0;
+        if (isAC && strcmp(parName, "AC") == 0)     index = 2;
+        if (isAC && strcmp(parName, "PHI") == 0)    index = 3;
+        if (strcmp(parName, "G") == 0 && isVoltage) index = 4;
+        if (strcmp(parName, "MUL") == 0 && modelIndex == bimtConstI_2) index = 4;
+        if (index == 0 || seen[index])
+            throw hmgExcept("readWave", "Invalid or duplicate source option in %s, line %u: %s", fileName, firstLine, line);
+        seen[index] = true;
+
+        // param value
+
+        const char* text = tok.getNextToken(fileName, firstLine);
+        rvt x = 0;
+        if (!spiceTextToRvt(text, x) || !std::isfinite(x))
+            throw hmgExcept("readWave", "Invalid waveform number (%s) in %s, line %u: %s", text, fileName, firstLine, line);
+        pxline.params[index].value = x;
+        if (isVoltage && index == 4 && x <= 0)
+            throw hmgExcept("readWave", "G must be positive (%g) in %s, line %u: %s", (double)pxline.params[index].value, fileName, firstLine, line);
+    }
+
+    // store wave
+
+    pxline.params.emplace_back().value = (int)wavTyp;
+    for (rvt x : wParams)
+        pxline.params.emplace_back().value = x;
 }
 
 
@@ -629,7 +729,7 @@ bool GlobalHMGFileNames::textToDeepInterfaceNodeID(char* token, uns fullCircuitI
         if (currentComponent == nullptr)
             return false;
         if (!currentComponent->instanceListIndex.contains(token))
-            throw hmgExcept("GlobalHMGFileNames::textToDeepInterfaceNodeID", "unknown instance name (%.400s)", token);
+            throw hmgExcept("GlobalHMGFileNames::textToDeepInterfaceNodeID", "unknown instance name (%s)", token);
         uns ci = currentComponent->instanceListIndex[token];
         HMGFileComponentInstanceLine* pxline = currentComponent->instanceList[ci];
         dest.isController = pxline->isController;
@@ -1414,7 +1514,7 @@ void HMGFileModelDescription::ReadOrReplaceBodySubcircuit(ReadALine& reader, cha
                 if (!textToSimpleInterfaceNodeID(token, pxline->nodes.back(), globalNames.globalVarNames))
                     throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "unrecognised node (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
                 if (i >= startONodes && i <= stopONodes && pxline->nodes.back().type == nvtA)
-                    throw hmgExcept("HMGFileModelDescription", "Output O cannot drive input A: %s, line %u", token, lineInfo.firstLine);
+                    throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "output O node cannot drive input A node (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
                 if (pxline->nodes.back().type == nvtUnconnected) {
                     if (startONodes == unsMax || i < startONodes || i > stopONodes)
                         throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "NONE node connection allowed only for normal output nodes (OUT) in %s, line %u: %s", reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
@@ -1454,6 +1554,14 @@ void HMGFileModelDescription::ReadOrReplaceBodySubcircuit(ReadALine& reader, cha
                 if (lineToken.isSepEOL)
                     break;
                 token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
+                if (i == 0 && pxline->isBuiltIn && lineToken.isSepOpeningBracket) {
+                    cuns id = pxline->modelIndex;
+                    if (id == bimtConstV || id == bimtConstVIN || id == bimtConstVIB || id == bimtConstI_1 || id == bimtConstI_2 ||
+                        id == bimtConst_V_Controlled_I || id == bimtConst_Controlled_I) {
+                        readWave(*pxline, lineToken, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+                        break;
+                    }
+                }
                 if (strcmp(token, "DEFAULTRAIL") == 0)
                     break;
                 if (pxline->isBuiltIn && (pxline->modelIndex == bimtConstI_1 || pxline->modelIndex == bimtConstI_2)) {
@@ -1564,6 +1672,13 @@ void HMGFileModelDescription::ReadOrReplaceBodySubcircuit(ReadALine& reader, cha
                 }
             }
 
+            if (pxline->isFunctionControlled && pxline->isFunctionBuiltIn && pxline->functionIndex == bift_WAVE) {
+                if (pxline->nPar > 0 || pxline->nIN > 0 || pxline->nCin > 0 || pxline->nCT > 0)
+                    throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "P, Y, A or CT cannot be used with _WAVE in %s, line %u: %s", reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+                lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
+                readWave(*pxline, lineToken, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+            }
+
             if (!lineToken.isSepEOL) {
                 bool isDefRail = (strcmp(token, "DEFAULTRAIL") == 0);
                 if (!isDefRail) { // for e.g. current source the parameters can be less than the formal number of paramteres
@@ -1628,7 +1743,7 @@ void HMGFileModelDescription::ReadOrReplaceBodyController(ReadALine& reader, cha
 
             if (token[0] == '_') { // built in function
                 functionType = identifyFileFunctionType(token);
-                if (functionType == biftInvalid)
+                if (functionType == biftInvalid || functionType == bift_WAVE)
                     throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodyController", "unknown built in function: %s in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
                 functionCustomIndex = unsMax;
             }
@@ -1692,14 +1807,16 @@ void HMGFileModelDescription::ReadOrReplaceBodyController(ReadALine& reader, cha
     } while (isModelNotEnded);
     if (functionType == biftInvalid)
         throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodyController", "CONTROLLER %s has no FUNCTION in %s, line %u", fullName.c_str(), reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-    cuns nFunctionParams = functionType == biftCustom
-        ? globalNames.functionData[functionCustomIndex]->nParams
-        : HgmFunctionStorage::builtInFunctions[functionType]->getN_Param();
+
     // LOAD/STORE lists address RET followed by P0..P(n-1), never V locals.
-    if (functionParamsLoad.size() > static_cast<siz>(nFunctionParams) + 1)
-        throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodyController", "CONTROLLER %s LOAD has %u entries; at most RET + %u parameters allowed in %s, line %u", fullName.c_str(), static_cast<uns>(functionParamsLoad.size()), nFunctionParams, reader.getFileName(loadLineInfo).c_str(), loadLineInfo.firstLine);
-    if (functionParamsStore.size() > static_cast<siz>(nFunctionParams) + 1)
-        throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodyController", "CONTROLLER %s STORE has %u entries; at most RET + %u parameters allowed in %s, line %u", fullName.c_str(), static_cast<uns>(functionParamsStore.size()), nFunctionParams, reader.getFileName(storeLineInfo).c_str(), storeLineInfo.firstLine);
+
+    size_t nParams = functionType == biftCustom ? globalNames.functionData[functionCustomIndex]->nParams : HgmFunctionStorage::builtInFunctions[functionType]->getN_Param();
+    if (functionParamsLoad.size() > nParams + 1)
+        throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodyController", "CONTROLLER %s LOAD has %u entries; at most RET + %u parameters allowed in %s, line %u",
+            fullName.c_str(), (uns)functionParamsLoad.size(), (uns)nParams, reader.getFileName(loadLineInfo).c_str(), loadLineInfo.firstLine);
+    if (functionParamsStore.size() > nParams + 1)
+        throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodyController", "CONTROLLER %s STORE has %u entries; at most RET + %u parameters allowed in %s, line %u",
+            fullName.c_str(), (uns)functionParamsStore.size(), (uns)nParams, reader.getFileName(storeLineInfo).c_str(), storeLineInfo.firstLine);
 }
 
 
@@ -2063,6 +2180,8 @@ void HMGFileRun::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
     else
         throw hmgExcept("HMGFileRun::Read", "unrecognised analysis type (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
 
+    bool hasSteps = false;
+    uns nTimeValues = 0;
     while (!lineToken.isSepEOL) {
         token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
         if (strcmp(token, "INITIAL") == 0) data.isInitial = true;
@@ -2076,6 +2195,14 @@ void HMGFileRun::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
                     "ITERS must be a positive integer (%s) in %s, line %u: %s",
                     token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
+        else if (strcmp(token, "STEPS") == 0) {
+            token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
+            const char* end = token + std::strlen(token);
+            const auto count = std::from_chars(token, end, data.steps);
+            if (hasSteps || count.ec != std::errc{} || count.ptr != end || data.steps == 0)
+                throw hmgExcept("HMGFileRun::Read", "STEPS must occur once and be a positive integer (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+            hasSteps = true;
+        }
         else if (strcmp(token, "PRE") == 0) data.isPre = true;
         else if (strcmp(token, "ERR") == 0) {
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
@@ -2083,37 +2210,43 @@ void HMGFileRun::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
                 throw hmgExcept("HMGFileRun::Read", "unrecognised ERR value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "T") == 0) {
+            nTimeValues++;
             data.isDT = false;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised T value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "DT") == 0) {
+            nTimeValues++;
             data.isDT = true;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised DT value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "TAU") == 0) {
+            nTimeValues++;
             data.isTau = true;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised TAU value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "F") == 0) {
+            nTimeValues++;
             data.isTau = false;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised F value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "SPD") == 0) {
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (sscanf_s(token, "%u", &data.iterNumSPD) != 1)
+            if (sscanf_s(token, "%u", &data.iterNumSPD) != 1 || data.iterNumSPD == 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised SPD number (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else
             throw hmgExcept("HMGFileRun::Read", "Unknown RUN specifier (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
     }
+    if (hasSteps && (data.analysisType != atTimeStep || data.isMultigrid || !data.isDT || nTimeValues != 1))
+        throw hmgExcept("HMGFileRun::Read", "STEPS requires TIMESTEP with one positive DT in %s, line %u: %s", reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
 }
 
 
@@ -2783,7 +2916,7 @@ void HMGFileFunction::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
             FunctionDescription& func = instructions.back();
             if (btoken[0] == '_') { // built in function
                 func.type = identifyFileFunctionType(btoken);
-                if(func.type == biftInvalid)
+                if (func.type == biftInvalid || func.type == bift_WAVE)
                     throw hmgExcept("HMGFileFunction::Read", "unknown built in function: %s in %s, line %u: %s", btoken, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
                 switch (func.type) {
                     case bift_CONST:    ReadParams(func, 1, lineToken, reader, line, lineInfo, false);
@@ -2848,7 +2981,10 @@ void HMGFileFunction::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
                     case bift_INEXP:
                     case bift_LN:       ReadParams(func, 2, lineToken, reader, line, lineInfo, false); break;
 
-                    case bift_LOG:      ReadParams(func, 3, lineToken, reader, line, lineInfo, false); break;
+                    case bift_LOG:      ReadParams(func, 2, lineToken, reader, line, lineInfo, false);
+                                        if (lineToken.isSepEOL) func.type = bift_LN;
+                                        else ReadParams(func, 1, lineToken, reader, line, lineInfo, false);
+                                        break;
                     case bift_CLOG:     ReadParams(func, 1, lineToken, reader, line, lineInfo, false);
                                         ReadValue(func, lineToken, reader, line, lineInfo);
                                         ReadParams(func, 1, lineToken, reader, line, lineInfo, false);
