@@ -168,6 +168,21 @@ NodeVariable* ComponentAndControllerBase::getNodeVariableSimpleInterfaceNodeID(c
 
 
 //***********************************************************************
+int HmgBuiltInFunction_Wave::evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams) const noexcept {
+//***********************************************************************
+    uns functionBase = 1;
+    switch (owner->getModel().modelType) {
+        case ccmt_Function_Controlled_I_with_const_GD:  functionBase = 2; break;
+        case ccmt_Function_Controlled_Node:             functionBase = 0; break;
+        case ccmt_Function_Controlled_I_with_const_GMD: functionBase = 2; break;
+        default:                                        functionBase = 1; break;
+    }
+    workField[index[0]] = getGeneratorValue(owner->def->params, functionBase);
+    return 0;
+}
+
+
+//***********************************************************************
 int HmgBuiltInFunction_UNITT::evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept {
 //***********************************************************************
     workField[index[0]] = SimControl::timeStepStop.getValueDC() > rvt0 ? rvt1 : rvt0;

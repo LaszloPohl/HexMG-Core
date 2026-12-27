@@ -181,6 +181,8 @@ enum builtInFunctionType {
     bift_SIN, bift_COS, bift_TAN, bift_SINH, bift_COSH, bift_TANH,
     bift_RATIO, bift_PWL, bift_DERIV, bift_DERIVC, bift_VLENGTH2,
     bift_VLENGTH3, bift_DISTANCE2, bift_DISTANCE3,
+
+    bift_WAVE,
     
     bift_GT, bift_ST, bift_GE, bift_SE, bift_EQ, bift_NEQ, bift_GT0, 
     bift_ST0, bift_GE0, bift_SE0, bift_EQ0, bift_NEQ0, bift_AND,

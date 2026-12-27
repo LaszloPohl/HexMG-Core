@@ -104,6 +104,7 @@ FileFunctionNameID biftNameID[] = {
     { "VLENGTH3",	bift_VLENGTH3 },
     { "DISTANCE2",	bift_DISTANCE2 },
     { "DISTANCE3",	bift_DISTANCE3 },
+    { "WAVE",	bift_WAVE },
     { "GT",	    bift_GT },
     { "ST", 	bift_ST },
     { "GE",	    bift_GE },
@@ -1542,6 +1543,13 @@ void HMGFileModelDescription::ReadOrReplaceBodySubcircuit(ReadALine& reader, cha
                     if (!spiceTextToRvt(token, pxline->params[i].value))
                         throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "unrecognised value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
                 }
+            }
+
+            if (pxline->isFunctionControlled && pxline->isFunctionBuiltIn && pxline->functionIndex == bift_WAVE) {
+                if (pxline->nPar > 0 || pxline->nIN > 0 || pxline->nCin > 0 || pxline->nCT > 0)
+                    throw hmgExcept("HMGFileModelDescription::ReadOrReplaceBodySubcircuit", "P, Y, A or CT cannot be used with _WAVE in %s, line %u: %s", reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+                lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
+                readWave(*pxline, lineToken, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
             }
 
             if (!lineToken.isSepEOL) {

@@ -1042,6 +1042,15 @@ public:
 
 
 //***********************************************************************
+class HmgBuiltInFunction_Wave final : public HmgFunction {
+//***********************************************************************
+public:
+    HmgBuiltInFunction_Wave() : HmgFunction{ 0, 0, 2, 0, 0 } {}
+    int evaluate([[maybe_unused]] cuns* index, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams) const noexcept override;
+};
+
+
+//***********************************************************************
 class HmgBuiltInFunction_GT final : public HmgFunction{
 //***********************************************************************
 public:
@@ -2936,6 +2945,7 @@ inline HgmFunctionStorage::HgmFunctionStorage() {
     builtInFunctions[builtInFunctionType::bift_VLENGTH3] = std::make_unique<HmgBuiltInFunction_VLENGTH3>();
     builtInFunctions[builtInFunctionType::bift_DISTANCE2] = std::make_unique<HmgBuiltInFunction_DISTANCE2>();
     builtInFunctions[builtInFunctionType::bift_DISTANCE3] = std::make_unique<HmgBuiltInFunction_DISTANCE3>();
+    builtInFunctions[builtInFunctionType::bift_WAVE] = std::make_unique<HmgBuiltInFunction_Wave>();
     builtInFunctions[builtInFunctionType::bift_GT] = std::make_unique<HmgBuiltInFunction_GT>();
     builtInFunctions[builtInFunctionType::bift_ST] = std::make_unique<HmgBuiltInFunction_ST>();
     builtInFunctions[builtInFunctionType::bift_GE] = std::make_unique<HmgBuiltInFunction_GE>();

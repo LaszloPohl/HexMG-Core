@@ -1219,14 +1219,14 @@ inline rvt getGeneratorValue(const std::vector<CDParam>& pars, siz functionBase,
     // function
 
     crvt t = SimControl::dt.getValueDC() > 0 ? timeStepStop : 0;
-    if (pars[functionBase].value == wtSine) { // SINE
+    if (pars[functionBase].value == (int)wtSine) { // SINE
         rvt timeInPeriod = (std::max)(rvt0, t - pars[functionBase + 4].value); // 0 before the delay
         if (pars[functionBase + 7].value > 0) // if cycle number is set, the end value kept after the end of the sine part
             timeInPeriod = (std::min)(timeInPeriod, pars[functionBase + 7].value / pars[functionBase + 3].value);
         return pars[functionBase + 1].value + pars[functionBase + 2].value * std::exp(-pars[functionBase + 5].value * timeInPeriod)
             * std::sin(2 * hmgPi * pars[functionBase + 3].value * timeInPeriod + hmgPi * pars[functionBase + 6].value / 180);
     }
-    else if (pars[functionBase].value == wtPulse) { // PULSE
+    else if (pars[functionBase].value == (int)wtPulse) { // PULSE
         if (t < pars[functionBase + 3].value) // delay
             return pars[functionBase + 1].value;
         if (pars[functionBase + 8].value > 0 && t >= pars[functionBase + 3].value + pars[functionBase + 8].value * pars[functionBase + 7].value) 
@@ -1238,11 +1238,11 @@ inline rvt getGeneratorValue(const std::vector<CDParam>& pars, siz functionBase,
         if (remainingTime < pars[functionBase + 6].value) // top
             return pars[functionBase + 2].value;
         remainingTime -= pars[functionBase + 6].value;
-        if (remainingTime < pars[functionBase + 5].value) // leading edge
+        if (remainingTime < pars[functionBase + 5].value) // falling edge
             return pars[functionBase + 2].value + (pars[functionBase + 1].value - pars[functionBase + 2].value) * timeInPeriod / pars[functionBase + 5].value;
         return pars[functionBase + 1].value; // bottom
     }
-    else if (pars[functionBase].value == wtPulse) { // PWL: hold the end values outside the table.
+    else if (pars[functionBase].value == (int)wtPulse) { // PWL: hold the end values outside the table.
         if (t <= pars[functionBase + 1].value) return pars[functionBase + 2].value;
         csiz n = pars.size() - functionBase - 1;
         for (siz j = 2; j < n; j += 2)
@@ -1308,9 +1308,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() 
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 4, param));
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1352,9 +1350,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() * param[4].get()
-            : param[1].get() * param[4].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param) * param[4].get());
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1402,9 +1398,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get()
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param));
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1527,9 +1521,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get()
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 4, param));
     }
     //***********************************************************************
     rvt getJreducedDC([[maybe_unused]] uns y) const noexcept override { return rvt0; }
@@ -1674,7 +1666,7 @@ public:
     //************************** DC functions *******************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(param.get() * N[2]->getValueDC());
+        componentValue.setValueDC(getGeneratorValue(def->params, 1, &param) * N[2]->getValueDC());
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC(); }
@@ -1992,9 +1984,7 @@ public:
     //***********************************************************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() 
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param));
     }
     //***********************************************************************
     rvt getJreducedDC([[maybe_unused]] uns y) const noexcept override { 
@@ -2151,9 +2141,7 @@ public:
     //***********************************************************************
     void calculateValueDC() noexcept override {
     //***********************************************************************
-        componentValue.setValueDC(SimControl::timeStepStop.getValueDC() == 0 
-            ? param[0].get() 
-            : param[1].get());
+        componentValue.setValueDC(getGeneratorValue(def->params, 5, param));
     }
     //***********************************************************************
     rvt getJreducedDC([[maybe_unused]] uns y) const noexcept override { return rvt0; }
