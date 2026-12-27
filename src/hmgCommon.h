@@ -388,6 +388,22 @@ inline rvt& getIm(cplx& c) { return reinterpret_cast<rvt(&)[2]>(c)[1]; }
    
 
 //***********************************************************************
+inline rvt realPower(rvt x, rvt y) noexcept {
+//***********************************************************************
+    if (x < 0.0 && y != std::trunc(y)) return 0.0;
+    return std::pow(x, y);
+}
+
+
+//***********************************************************************
+inline rvt realLog(rvt x) noexcept {
+//***********************************************************************
+    const rvt a = std::ldexp(1.0, -332);
+    return x >= a ? std::log(x) : std::log(a) - 1.0 + x / a;
+}
+
+
+//***********************************************************************
 struct DeepInterfaceNodeID {
 //***********************************************************************
     SimpleInterfaceNodeID nodeID;
@@ -427,6 +443,7 @@ struct RunData {
     bool isTau = false; // fTau is f or tau (f=1/(2*PI*TAU))
     bool isMultigrid = false;
     uns iterNumSPD = 0; // DC/TIMESTEP: number of iteration steps, if 0 => until convergence; TIMECONST: STEP PER DECADE
+    uns steps = 1;
     rvt err = 0.0001;
     rvt fTauDtT = 1;
 };

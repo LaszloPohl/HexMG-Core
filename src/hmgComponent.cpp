@@ -665,7 +665,24 @@ bool CircuitStorage::processInstructions(IsInstruction*& first) {
             case sitProbeNode:                      isImpossibleInstruction = true; break;
             case sitRun: {
                     IsRunInstruction* pAct = static_cast<IsRunInstruction*>(act);
-                    sim.run(pAct->data);
+                    if (pAct->data.steps == 1) {
+                        sim.run(pAct->data);
+                    }
+                    else {
+                        if (first == nullptr || first->instruction != sitSave)
+                            throw hmgExcept("CircuitStorage::processInstructions", ".RUN STEPS requires a following .SAVE RAW");
+                        std::unique_ptr<IsSaveInstruction> pNext(static_cast<IsSaveInstruction*>(first));
+                        first = first->next;
+                        if (!pNext->isRaw || pNext->isSFIM || pNext->isHXIM)
+                            throw hmgExcept("CircuitStorage::processInstructions", ".RUN STEPS requires RAW output");
+                        std::vector<uns> probeIndex;
+                        processSaveInstructions(first, probeIndex);
+                        for (uns i = 0; i < pAct->data.steps; i++) {
+                            sim.run(pAct->data);
+                            pAct->data.isInitial = false;
+                            save(false, false, true, pNext->isAppend || i != 0, pNext->maxResultsPerRow, pNext->fileName, probeIndex);
+                        }
+                    }
                 }
                 break;
             case sitUns:                            isImpossibleInstruction = true; break;

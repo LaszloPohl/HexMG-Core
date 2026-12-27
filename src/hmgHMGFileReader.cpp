@@ -2025,11 +2025,13 @@ void HMGFileRun::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
         else if (strcmp(token, "ITER") == 0) data.iterNumSPD = 1;
         else if (strcmp(token, "ITERS") == 0) {
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            const char* end = token + std::strlen(token);
-            const auto parsed = std::from_chars(token, end, data.iterNumSPD);
-            if (parsed.ec != std::errc{} || parsed.ptr != end || data.iterNumSPD == 0)
-                throw hmgExcept("HMGFileRun::Read", "ITERS must be a positive integer (%s) in %s, line %u: %s",
-                    token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+            if (sscanf_s(token, "%u", &data.iterNumSPD) != 1 || data.iterNumSPD == 0)
+                throw hmgExcept("HMGFileRun::Read", "ITERS must be a positive integer (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
+        }
+        else if (strcmp(token, "STEPS") == 0) {
+            token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
+            if (sscanf_s(token, "%u", &data.steps) != 1 || data.steps == 0)
+                throw hmgExcept("HMGFileRun::Read", "STEPS must be a positive integer (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "PRE") == 0) data.isPre = true;
         else if (strcmp(token, "ERR") == 0) {
@@ -2040,30 +2042,30 @@ void HMGFileRun::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
         else if (strcmp(token, "T") == 0) {
             data.isDT = false;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised T value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "DT") == 0) {
             data.isDT = true;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised DT value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "TAU") == 0) {
             data.isTau = true;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised TAU value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "F") == 0) {
             data.isTau = false;
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (!spiceTextToRvt(token, data.fTauDtT))
+            if (!spiceTextToRvt(token, data.fTauDtT) || !std::isfinite(data.fTauDtT) || data.fTauDtT <= 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised F value (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else if (strcmp(token, "SPD") == 0) {
             token = lineToken.getNextToken(reader.getFileName(lineInfo).c_str(), lineInfo.firstLine);
-            if (sscanf_s(token, "%u", &data.iterNumSPD) != 1)
+            if (sscanf_s(token, "%u", &data.iterNumSPD) != 1 || data.iterNumSPD == 0)
                 throw hmgExcept("HMGFileRun::Read", "unrecognised SPD number (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
         }
         else
@@ -2802,7 +2804,10 @@ void HMGFileFunction::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
                     case bift_INEXP:
                     case bift_LN:       ReadParams(func, 2, lineToken, reader, line, lineInfo, false); break;
 
-                    case bift_LOG:      ReadParams(func, 3, lineToken, reader, line, lineInfo, false); break;
+                    case bift_LOG:      ReadParams(func, 2, lineToken, reader, line, lineInfo, false);
+                                        if (lineToken.isSepEOL) func.type = bift_LN;
+                                        else ReadParams(func, 1, lineToken, reader, line, lineInfo, false);
+                                        break;
                     case bift_CLOG:     ReadParams(func, 1, lineToken, reader, line, lineInfo, false);
                                         ReadValue(func, lineToken, reader, line, lineInfo);
                                         ReadParams(func, 1, lineToken, reader, line, lineInfo, false);
