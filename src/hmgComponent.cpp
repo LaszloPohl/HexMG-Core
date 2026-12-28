@@ -50,6 +50,8 @@ void ComponentSubCircuit::forwsubsDC() {
         if (comp->isEnabled) comp->forwsubs(true);
     const ModelSubCircuit& model = static_cast<const ModelSubCircuit&>(*pModel);
     if (model.solutionType == SolutionType::stFullMatrix) {
+        if (!sfmrDC)
+            allocForReductionDC();
         sfmrDC->forwsubs(); // Extended reference retained in this first validated implementation.
         useDoubleDC = false;
         if(sfmrDoubleDC) {
@@ -2111,7 +2113,13 @@ void ComponentSubCircuit::buildOrReplace(uns id, uns parentId, uns parentParentI
 
     // Allocations
 
-    allocForReductionDC();
+    if (parentId == 0 && model.solutionType == SolutionType::stFullMatrix) {
+        sfmrDC.reset();
+        sfmrDoubleDC.reset();
+        useDoubleDC = false;
+    }
+    else
+        allocForReductionDC();
 
     // structure is up to date
 
@@ -2576,24 +2584,29 @@ void ComponentSubCircuit::solveDC() {
 //***********************************************************************
 void ComponentSubCircuit::relaxDC(uns nRelax) {
 //***********************************************************************
-    calculateValueDC();
-    deleteYii(true);
-    calculateYiiDC();
-    //std::cout << "\nRelax Start\n" << std::endl;
-    //printNodeValueDC(0);
+    const bool nonlinear = SimControl::nNonlinComponents != 0;
+    const auto updateValues = [this]() {
+        calculateValueDC();
+        deleteYii(true);
+        calculateYiiDC();
+    };
+    if (!nonlinear)
+        updateValues();
+
     for (uns i = 0; i < nRelax; i++) {
-        loadFtoD(true);
-        calculateCurrent(true);
-        GaussSeidelRed(true);
+        if (isContainedComponentWithInternalNode) {
+            if (nonlinear)
+                updateValues();
+            loadFtoD(true);
+            calculateCurrent(true);
+            GaussSeidelRed(true);
+        }
+        if (nonlinear)
+            updateValues();
         loadFtoD(true);
         calculateCurrent(true);
         GaussSeidelBlack(true);
-        //std::cout << "\nRelax " << (i + 1) << std::endl;
-        //printNodeValueDC(0);
-        //std::cout << std::endl;
     }
-    //std::cout << "\nRelax Stop\n" << std::endl;
-    //printNodeValueDC(0);
 }
 
 
@@ -2618,9 +2631,7 @@ void ComponentSubCircuit::prolongateUDC(const FineCoarseConnectionDescription& c
 
     // contained components
 
-//    for (const auto& componentGroup : connections.componentGroups) {
-    for (uns i = 0; i < connections.componentGroups.size(); i++) {
-        const auto& componentGroup = connections.componentGroups[i];
+    for (const auto& componentGroup : connections.componentGroups) {
 
         // the same cell in both levels
 
@@ -2628,7 +2639,7 @@ void ComponentSubCircuit::prolongateUDC(const FineCoarseConnectionDescription& c
             for (uns j = 0; j < componentGroup.fineCells.size(); j++) { // size of fineCells and coarseCells must be the same
                 auto& comp = components[componentGroup.fineCells[j]];
                 if(comp->isEnabled)
-                    comp->recursiveProlongRestrictCopy(true, rprProlongateU, coarse.components[componentGroup.coarseCells[i]].get());
+                    comp->recursiveProlongRestrictCopy(true, rprProlongateU, coarse.components[componentGroup.coarseCells[j]].get());
             }
             continue;
         }
@@ -2988,7 +2999,10 @@ void ComponentSubCircuit::uHMinusRestrictUhToDHNCDC(const FineCoarseConnectionDe
                 ComponentBase* srcComponent = src.isDestLevel ? coarse.components[componentGroup.coarseCells[src.srcIndex]].get() : components[componentGroup.fineCells[src.srcIndex]].get();
 
                 const NodeVariable& srcNode = src.nodeID.type == cdntExternal ? *srcComponent->getNode(src.nodeID.index) : *srcComponent->getInternalNode(src.nodeID.index);
-                sumU += srcNode.getValue0DC() * src.weight;
+                crvt restricted = src.isDestLevel
+                    ? srcNode.getValue0DC() - srcNode.getDNonConcurrentDC()
+                    : srcNode.getValue0DC();
+                sumU += restricted * src.weight;
 
             }
 
@@ -3025,7 +3039,10 @@ void ComponentSubCircuit::uHMinusRestrictUhToDHNCDC(const FineCoarseConnectionDe
                 // adding the weighted node value
 
                 const NodeVariable& srcNode = src.nodeID.nodeID.type == cdntExternal ? *srcComponent->getNode(src.nodeID.nodeID.index) : *srcComponent->getInternalNode(src.nodeID.nodeID.index);
-                sumU += srcNode.getValue0DC() * src.weight;
+                crvt restricted = src.isDestLevel
+                    ? srcNode.getValue0DC() - srcNode.getDNonConcurrentDC()
+                    : srcNode.getValue0DC();
+                sumU += restricted * src.weight;
             }
 
             // finding the destination component: the starting component
@@ -3068,6 +3085,7 @@ void ComponentSubCircuit::prolongateDHNCAddToUhDC(const FineCoarseConnectionDesc
             sumTemp += srcNode.getDNonConcurrentDC() * src.weight;
         }
         NodeVariable& destNode = internalNodesAndVars[instruction.destNodeIndex];
+        destNode.setDNonConcurrentDC(sumTemp);
         destNode.incValue0DC(sumTemp);
     }
 
@@ -3106,6 +3124,7 @@ void ComponentSubCircuit::prolongateDHNCAddToUhDC(const FineCoarseConnectionDesc
                 ? *components[componentGroup.fineCells[dest.destIndex]]->getNode(dest.nodeID.index)
                 : *components[componentGroup.fineCells[dest.destIndex]]->getInternalNode(dest.nodeID.index);
 
+            destNode.setDNonConcurrentDC(sumTemp);
             destNode.incValue0DC(sumTemp);
         }
 
@@ -3153,6 +3172,7 @@ void ComponentSubCircuit::prolongateDHNCAddToUhDC(const FineCoarseConnectionDesc
                 ? *destComponent->getNode(dest.nodeID.nodeID.index)
                 : *destComponent->getInternalNode(dest.nodeID.nodeID.index);
 
+            destNode.setDNonConcurrentDC(sumTemp);
             destNode.incValue0DC(sumTemp);
         }
     }
@@ -3160,14 +3180,51 @@ void ComponentSubCircuit::prolongateDHNCAddToUhDC(const FineCoarseConnectionDesc
 
 
 //***********************************************************************
+static bool compatibleCopy(const ComponentBase& fine, const ComponentBase& coarse) {
+
+    if (fine.getModel().modelType != coarse.getModel().modelType ||
+        fine.getModel().getN_InternalNodes() != coarse.getModel().getN_InternalNodes() ||
+        fine.getModel().getN_N_Nodes() != coarse.getModel().getN_N_Nodes())
+        return false;
+    const auto* h = dynamic_cast<const ComponentSubCircuit*>(&fine);
+    if (!h)
+        return true;
+    const auto* H = dynamic_cast<const ComponentSubCircuit*>(&coarse);
+    if (!H || h->getNContainedComponents() != H->getNContainedComponents())
+        return false;
+    for (uns i = 0; i < h->getNContainedComponents(); i++)
+        if (!compatibleCopy(*h->getContainedComponent(i), *H->getContainedComponent(i)))
+            return false;
+    return true;
+}
+//***********************************************************************
 void hmgMultigrid::solveDC() {
 //***********************************************************************
     CircuitStorage& gc = CircuitStorage::getInstance();
+    if (levels.empty())
+        throw hmgExcept("hmgMultigrid::solveDC", "No multigrid level.");
+    for (const auto& level : levels) {
+        const auto& fine = *gc.fullCircuitInstances[level.indexFineFullCircuit].component;
+        const auto& coarse = *gc.fullCircuitInstances[level.indexCoarseFullCircuit].component;
+        for (const auto& group : level.componentGroups) {
+            if (!group.isCopy)
+                continue;
+            if (group.fineCells.size() != group.coarseCells.size())
+                throw hmgExcept("hmgMultigrid::solveDC", "COPY needs the same number of fine and coarse cells.");
+            for (uns i = 0; i < group.fineCells.size(); i++)
+                if (group.fineCells[i] >= fine.getNContainedComponents() ||
+                    group.coarseCells[i] >= coarse.getNContainedComponents() ||
+                    !compatibleCopy(*fine.getContainedComponent(group.fineCells[i]),
+                                    *coarse.getContainedComponent(group.coarseCells[i])))
+                    throw hmgExcept("hmgMultigrid::solveDC", "Incompatible COPY pair %u.", i);
+        }
+    }
     gc.fullCircuitInstances[levels[0].indexCoarseFullCircuit].component->deleteF(true);
     gc.fullCircuitInstances[levels[0].indexCoarseFullCircuit].component->solveDC();
     for (uns iDestLevel = 0; iDestLevel < levels.size(); iDestLevel++) {
         const FineCoarseConnectionDescription& destLevel = levels[iDestLevel];
 
+        gc.fullCircuitInstances[destLevel.indexFineFullCircuit].component->deleteF(true);
         gc.fullCircuitInstances[destLevel.indexFineFullCircuit].component->prolongateUDC(destLevel, *this);
 
         for (uns iV = 0; iV < nVcycles; iV++) {
