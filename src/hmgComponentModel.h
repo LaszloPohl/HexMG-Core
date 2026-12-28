@@ -331,6 +331,35 @@ public:
 };
 
 
+// A node can supply more than one argument of a function. Keep their
+// indices together. Fixed parameters and step-start values are not unknowns.
+class FunctionNodeParameters {
+    std::vector<uns> first, param;
+public:
+    void build(uns nNodes, const NodeConnectionInstructions& functionSources) {
+        first.resize(nNodes + 1);
+        param.clear();
+        param.reserve(functionSources.load.size());
+        for (uns x = 0; x < nNodes; x++) {
+            first[x] = static_cast<uns>(param.size());
+            for (const auto& src : functionSources.load)
+                if (src.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue && src.nodeOrVarIndex == x)
+                    param.push_back(src.functionParamIndex);
+        }
+        first[nNodes] = static_cast<uns>(param.size());
+    }
+
+    rvt derivative(uns x, const HmgFunction& function, cuns* index, crvt* workField,
+            ComponentAndControllerBase* owner, ComponentAndControllerBase** pComponentParams) const noexcept {
+        if (first.empty() || x >= first.size() - 1 || first[x] == first[x + 1])
+            return rvt0;
+        cuns i = first[x];
+        return function.devive(index, workField, owner, param[i], LineDescription(), pComponentParams,
+            &param[i] + 1, first[x + 1] - i - 1);
+    }
+};
+
+
 //***********************************************************************
 class Model_Function_Controlled_I_with_const_G final : public ComponentAndControllerModelBase {
 //***********************************************************************
@@ -339,7 +368,7 @@ public:
     std::vector<uns> functionComponentParams;   // unsMax means _THIS
     HmgFunction* controlFunction = nullptr;
     std::vector<uns> indexField;
-    std::vector<uns> nodeToFunctionParam; // for Yij => workField[index[nodeToFunctionParam[i]]] += dx;
+    FunctionNodeParameters nodeToFunctionParam;
     Model_Function_Controlled_I_with_const_G(uns nYNodes_, uns nANodes_, uns nParams_,
         NodeConnectionInstructions functionSources_, std::vector<uns>&& functionComponentParams_, HmgFunction* controlFunction_)
         :ComponentAndControllerModelBase{ { 2, nYNodes_, nANodes_, 0, nParams_, 0 }, ccmt_Function_Controlled_I_with_const_G },
@@ -350,14 +379,7 @@ public:
             for (uns i = 0; i < controlFunction->getN_Param(); i++)
                 indexField[i + 2] = i + 1;
             controlFunction->fillIndexField(&indexField[0]);
-            nodeToFunctionParam.resize(getN_X_Nodes() + getN_Y_Nodes()); // ! different in controller
-            for (auto& val : nodeToFunctionParam)
-                val = unsMax;
-            for (uns i = 0; i < functionSources.load.size(); i++) {
-                const auto& src = functionSources.load[i];
-                if (src.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue && src.nodeOrVarIndex < nodeToFunctionParam.size())
-                    nodeToFunctionParam[src.nodeOrVarIndex] = src.functionParamIndex;
-            }
+            nodeToFunctionParam.build(getN_X_Nodes() + getN_Y_Nodes(), functionSources);
     }
     ComponentAndControllerBase* makeComponent(const ComponentDefinition*, uns defaultNodeValueIndex) const override; // definition in hmgComponent.h
     bool canBeNonlinear()const noexcept override { return true; }
@@ -372,7 +394,7 @@ public:
     std::vector<uns> functionComponentParams;   // unsMax means _THIS
     HmgFunction* controlFunction = nullptr;
     std::vector<uns> indexField;
-    std::vector<uns> nodeToFunctionParam; // for Yij => workField[index[nodeToFunctionParam[i]]] += dx;
+    FunctionNodeParameters nodeToFunctionParam;
     Model_Function_Controlled_I_with_const_GD(uns nYNodes_, uns nANodes_, uns nParams_,
         NodeConnectionInstructions functionSources_, std::vector<uns>&& functionComponentParams_, HmgFunction* controlFunction_)
         :ComponentAndControllerModelBase{ { 4, nYNodes_, nANodes_, 0, nParams_, 0 }, ccmt_Function_Controlled_I_with_const_GD },
@@ -383,14 +405,7 @@ public:
             for (uns i = 0; i < controlFunction->getN_Param(); i++)
                 indexField[i + 2] = i + 1;
             controlFunction->fillIndexField(&indexField[0]);
-            nodeToFunctionParam.resize(getN_X_Nodes() + getN_Y_Nodes()); // ! different in controller
-            for (auto& val : nodeToFunctionParam)
-                val = unsMax;
-            for (uns i = 0; i < functionSources.load.size(); i++) {
-                const auto& src = functionSources.load[i];
-                if (src.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue && src.nodeOrVarIndex < nodeToFunctionParam.size())
-                    nodeToFunctionParam[src.nodeOrVarIndex] = src.functionParamIndex;
-            }
+            nodeToFunctionParam.build(getN_X_Nodes() + getN_Y_Nodes(), functionSources);
     }
     ComponentAndControllerBase* makeComponent(const ComponentDefinition*, uns defaultNodeValueIndex) const override; // definition in hmgComponent.h
     bool canBeNonlinear()const noexcept override { return true; }
@@ -437,7 +452,7 @@ public:
     std::vector<uns> functionComponentParams;   // unsMax means _THIS
     HmgFunction* controlFunction = nullptr;
     std::vector<uns> indexField;
-    std::vector<uns> nodeToFunctionParam; // for Yij => workField[index[nodeToFunctionParam[i]]] += dx;
+    FunctionNodeParameters nodeToFunctionParam;
     Model_Function_Controlled_I_with_const_GM(uns nYNodes_, uns nANodes_, uns nParams_,
         NodeConnectionInstructions functionSources_, std::vector<uns>&& functionComponentParams_, HmgFunction* controlFunction_)
         :ComponentAndControllerModelBase{ { 3, nYNodes_, nANodes_, 0, nParams_, 0 }, ccmt_Function_Controlled_I_with_const_GM },
@@ -448,14 +463,7 @@ public:
             for (uns i = 0; i < controlFunction->getN_Param(); i++)
                 indexField[i + 2] = i + 1;
             controlFunction->fillIndexField(&indexField[0]);
-            nodeToFunctionParam.resize(getN_X_Nodes() + getN_Y_Nodes()); // ! different in controller
-            for (auto& val : nodeToFunctionParam)
-                val = unsMax;
-            for (uns i = 0; i < functionSources.load.size(); i++) {
-                const auto& src = functionSources.load[i];
-                if (src.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue && src.nodeOrVarIndex < nodeToFunctionParam.size())
-                    nodeToFunctionParam[src.nodeOrVarIndex] = src.functionParamIndex;
-            }
+            nodeToFunctionParam.build(getN_X_Nodes() + getN_Y_Nodes(), functionSources);
     }
     ComponentAndControllerBase* makeComponent(const ComponentDefinition*, uns defaultNodeValueIndex) const override; // definition in hmgComponent.h
     bool canBeNonlinear()const noexcept override { return true; }
@@ -470,7 +478,7 @@ public:
     std::vector<uns> functionComponentParams;   // unsMax means _THIS
     HmgFunction* controlFunction = nullptr;
     std::vector<uns> indexField;
-    std::vector<uns> nodeToFunctionParam; // for Yij => workField[index[nodeToFunctionParam[i]]] += dx;
+    FunctionNodeParameters nodeToFunctionParam;
     Model_Function_Controlled_I_with_const_GMD(uns nYNodes_, uns nANodes_, uns nParams_,
         NodeConnectionInstructions functionSources_, std::vector<uns>&& functionComponentParams_, HmgFunction* controlFunction_)
         :ComponentAndControllerModelBase{ { 5, nYNodes_, nANodes_, 0, nParams_, 0 }, ccmt_Function_Controlled_I_with_const_GMD },
@@ -481,14 +489,7 @@ public:
             for (uns i = 0; i < controlFunction->getN_Param(); i++)
                 indexField[i + 2] = i + 1;
             controlFunction->fillIndexField(&indexField[0]);
-            nodeToFunctionParam.resize(getN_X_Nodes() + getN_Y_Nodes()); // ! different in controller
-            for (auto& val : nodeToFunctionParam)
-                val = unsMax;
-            for (uns i = 0; i < functionSources.load.size(); i++) {
-                const auto& src = functionSources.load[i];
-                if (src.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue && src.nodeOrVarIndex < nodeToFunctionParam.size())
-                    nodeToFunctionParam[src.nodeOrVarIndex] = src.functionParamIndex;
-            }
+            nodeToFunctionParam.build(getN_X_Nodes() + getN_Y_Nodes(), functionSources);
     }
     ComponentAndControllerBase* makeComponent(const ComponentDefinition*, uns defaultNodeValueIndex) const override; // definition in hmgComponent.h
     bool canBeNonlinear()const noexcept override { return true; }

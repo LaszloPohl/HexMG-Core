@@ -191,6 +191,17 @@ public:
     virtual rvt getJreducedDC([[maybe_unused]] uns y) const noexcept = 0;
     virtual rvt getYDC([[maybe_unused]] uns y, [[maybe_unused]] uns x) const noexcept = 0;
     virtual void calculateYiiDC() noexcept = 0;
+    // Sum the physical diagonal after identifying ports wired to the same node.
+    // Control inputs have columns but no current equation of their own.
+    void addPortDiagonalDC(const std::vector<NodeVariable*>& nodes, uns nRows) noexcept {
+        for (uns y = 0; y < nRows; y++) {
+            rvt Y = rvt0;
+            for (uns x = 0; x < nodes.size(); x++)
+                if (nodes[x] == nodes[y])
+                    Y += getYDC(y, x);
+            nodes[y]->incYiiDC(Y);
+        }
+    }
     //************************** AC functions *******************************
     virtual void acceptIterationAndStepAC() noexcept = 0; // Vnode = Vnode + v
     virtual void buildForAC() = 0; // buildOrReplace() do this for DC
@@ -2788,10 +2799,9 @@ public:
         if (y >= 2)
             return rvt0;
         const Model_Function_Controlled_I_with_const_G& model = static_cast<const Model_Function_Controlled_I_with_const_G&>(*pModel);
-        rvt dFv_per_dUi = x < model.nodeToFunctionParam.size() && model.nodeToFunctionParam[x] != unsMax
-            ? model.controlFunction->devive(&model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_G*>(this), 
-                model.nodeToFunctionParam[x], LineDescription(), functionComponentParams.size() == 0 ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()))
-            : rvt0;
+        rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
+            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_G*>(this),
+            functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //dFv_per_dUi = 0;
         if (dFv_per_dUi > gmax)
             dFv_per_dUi = gmax;
@@ -2821,21 +2831,7 @@ public:
     }
     //***********************************************************************
     void calculateYiiDC() noexcept override {
-    //***********************************************************************
-        if (externalNodes[0] == externalNodes[1])
-            return;
-
-        rvt Y = rvt0;
-        for (uns i = 0; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[0])
-                Y += getYDC(0, i);
-        externalNodes[0]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[1])
-                Y += getYDC(0, i);
-        externalNodes[1]->incYiiDC(Y);
+        addPortDiagonalDC(externalNodes, 2);
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { return y >= 2 ? rvt0 : (y == 0 ? -componentCurrent.getValueDC() : componentCurrent.getValueDC()); }
@@ -3025,10 +3021,9 @@ public:
         crvt V = (externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC()); // sign?
         crvt ig = componentValue.getValueDC();
         const Model_Function_Controlled_I_with_const_GD& model = static_cast<const Model_Function_Controlled_I_with_const_GD&>(*pModel);
-        rvt dFv_per_dUi = x < model.nodeToFunctionParam.size() && model.nodeToFunctionParam[x] != unsMax
-            ? model.controlFunction->devive(&model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GD*>(this), 
-                model.nodeToFunctionParam[x], LineDescription(), functionComponentParams.size() == 0 ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()))
-            : rvt0;
+        rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
+            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GD*>(this),
+            functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //printf("[%u %u] dFv_per_dUi = %g\n", y, x, dFv_per_dUi);
         //dFv_per_dUi = 0;
         if (dFv_per_dUi > gmax)
@@ -3064,33 +3059,7 @@ public:
     }
     //***********************************************************************
     void calculateYiiDC() noexcept override {
-    //***********************************************************************
-        if (externalNodes[0] == externalNodes[1])
-            return;
-
-        rvt Y = rvt0;
-        for (uns i = 0; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[0])
-                Y += getYDC(0, i);
-        externalNodes[0]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[1])
-                Y += getYDC(0, i);
-        externalNodes[1]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[2])
-                Y += getYDC(0, i);
-        externalNodes[2]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[3])
-                Y += getYDC(0, i);
-        externalNodes[3]->incYiiDC(Y);
+        addPortDiagonalDC(externalNodes, 4);
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override {
@@ -3278,10 +3247,9 @@ public:
             return rvt0;
 
         const Model_Function_Controlled_I_with_const_GM& model = static_cast<const Model_Function_Controlled_I_with_const_GM&>(*pModel);
-        rvt dFv_per_dUi = x < model.nodeToFunctionParam.size() && model.nodeToFunctionParam[x] != unsMax
-            ? model.controlFunction->devive(&model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GM*>(this), 
-                model.nodeToFunctionParam[x], LineDescription(), functionComponentParams.size() == 0 ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()))
-            : rvt0;
+        rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
+            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GM*>(this),
+            functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //dFv_per_dUi = 0;
         if (dFv_per_dUi > gmax)
             dFv_per_dUi = gmax;
@@ -3319,21 +3287,7 @@ public:
     }
     //***********************************************************************
     void calculateYiiDC() noexcept override {
-    //***********************************************************************
-        if (externalNodes[0] == externalNodes[1])
-            return;
-
-        rvt Y = rvt0;
-        for (uns i = 0; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[0])
-                Y += getYDC(0, i);
-        externalNodes[0]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[1])
-                Y += getYDC(0, i);
-        externalNodes[1]->incYiiDC(Y);
+        addPortDiagonalDC(externalNodes, 3);
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override { 
@@ -3545,10 +3499,9 @@ public:
         crvt V = (externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC()); // sign?
         crvt ig = componentValue.getValueDC();
         const Model_Function_Controlled_I_with_const_GMD& model = static_cast<const Model_Function_Controlled_I_with_const_GMD&>(*pModel);
-        rvt dFv_per_dUi = x < model.nodeToFunctionParam.size() && model.nodeToFunctionParam[x] != unsMax
-            ? model.controlFunction->devive(&model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GMD*>(this), 
-                model.nodeToFunctionParam[x], LineDescription(), functionComponentParams.size() == 0 ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()))
-            : rvt0;
+        rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
+            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GMD*>(this),
+            functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //printf("[%u %u] dFv_per_dUi = %g\n", y, x, dFv_per_dUi);
         //dFv_per_dUi = 0;
         if (dFv_per_dUi > gmax)
@@ -3593,39 +3546,7 @@ public:
     }
     //***********************************************************************
     void calculateYiiDC() noexcept override {
-    //***********************************************************************
-        if (externalNodes[0] == externalNodes[1])
-            return;
-
-        rvt Y = rvt0;
-        for (uns i = 0; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[0])
-                Y += getYDC(0, i);
-        externalNodes[0]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[1])
-                Y += getYDC(0, i);
-        externalNodes[1]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[2])
-                Y += getYDC(0, i);
-        externalNodes[2]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[3])
-                Y += getYDC(0, i);
-        externalNodes[3]->incYiiDC(Y);
-
-        Y = rvt0;
-        for (uns i = 1; i < externalNodes.size(); i++)
-            if (externalNodes[i] == externalNodes[4])
-                Y += getYDC(0, i);
-        externalNodes[4]->incYiiDC(Y);
+        addPortDiagonalDC(externalNodes, 5);
     }
     //***********************************************************************
     rvt getCurrentDC([[maybe_unused]] uns y) const noexcept override {

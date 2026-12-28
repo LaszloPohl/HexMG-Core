@@ -118,8 +118,23 @@ public:
     // owner is Component_Function_Controlled_I_with_const_G or Controller
     // return: true if the caller function must be exit (ifr instruction), false: every other cases
     //***********************************************************************
-    rvt devive(cuns* index, crvt* cworkField, [[maybe_unused]] ComponentAndControllerBase* owner, cuns variableIndex, [[maybe_unused]] const LineDescription& line, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept {
+    rvt devive(cuns* index, crvt* cworkField, [[maybe_unused]] ComponentAndControllerBase* owner, cuns variableIndex, [[maybe_unused]] const LineDescription& line,
+        [[maybe_unused]] ComponentAndControllerBase** pComponentParams,
+        cuns* moreIndices = nullptr, uns nMore = 0)const noexcept {
     //***********************************************************************
+        // A supplied derivative is a partial with respect to one argument.
+        // Sum all partials if any one of these arguments has an analytic rule.
+        if (nMore && !analyticDerivatives.empty()) {
+            const auto analytic = [&](uns p) {
+                return p >= 2 && p - 2 < analyticDerivatives.size() && analyticDerivatives[p - 2].function;
+            };
+            if (analytic(variableIndex) || std::any_of(moreIndices, moreIndices + nMore, analytic)) {
+                rvt sum = devive(index, cworkField, owner, variableIndex, line, pComponentParams);
+                for (uns i = 0; i < nMore; i++)
+                    sum += devive(index, cworkField, owner, moreIndices[i], line, pComponentParams);
+                return sum;
+            }
+        }
         if(variableIndex>=2&&variableIndex-2<analyticDerivatives.size()) {
             const auto& derivative=analyticDerivatives[variableIndex-2];
             if(derivative.function) {
@@ -140,7 +155,11 @@ public:
         crvt dx = abs(var) * rvt(1.0e-9) + 1.0e-10;
         //crvt dx = abs(var) * rvt(1.0e-9) + 1.0e-5;
         //crvt dx = (abs(value) + abs(var)) * rvt(1.0e-9) + 1.0e-20;
+        // All these arguments have the same original node value. Move them
+        // together even at a kink, e.g. abs(X0-X0) is identically zero.
         workField[index[variableIndex]] += dx;
+        for (uns i = 0; i < nMore; i++)
+            workField[index[moreIndices[i]]] = var + dx;
         function_guard::DerivativeScope derivativeScope;
         evaluate(index, workField, owner, line, pComponentParams);
         crvt ret1 = (workField[index[0]] - value) / dx;
@@ -152,6 +171,8 @@ public:
         // restoring the workfield
         workField[index[0]] = value;
         workField[index[variableIndex]] = var;
+        for (uns i = 0; i < nMore; i++)
+            workField[index[moreIndices[i]]] = var;
         //return (ret1 - ret2) * 0.5;
         if(function_guard::enabled&&!std::isfinite(ret1))
             function_guard::record(nullptr,owner,var,ret1,"nonfinite numerical derivative");

@@ -1,5 +1,16 @@
 # Optimalizált HexMG-Core – fejlesztési ág
 
+## Az FCI család ismételt argumentumai és a simítás főátlója
+
+Ha ugyanaz a kivezetés többször szerepel az argumentumlistában, a
+numerikus deriválás együtt változtatja az előfordulásokat. Megadott
+parciális derivált esetén a megfelelő parciálisok összege adja a teljes
+változást. A DC simítás mind a négy elemtípusnál a saját egyenletének
+sorát és az oda kötött összes oszlopot használja. Az ismételt x bemenet
+és a külön vezérlőlábra kötött azonos fizikai csomópont külön próba.
+A [kézi javítás és az ellenőrzés](FCI_NODE_ARGUMENTS_FIX_HU.md) a
+8fbb055 alapforráshoz tartozik.
+
 ## Az alapsolver 8fbb055 változatának átvétele
 
 A közös 631f316 változattól a 8fbb055-ig az alapág 17 módosítását
