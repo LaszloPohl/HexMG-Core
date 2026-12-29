@@ -68,7 +68,22 @@ static inline void requireConverged(rvt e, rvt limit) {
         throw ConvergenceFailure("requireConverged", "Did not converge: error=%g, ERR=%g", e, limit);
 }
 
-// A separate path leaves legacy decks and multigrid stopping rules unchanged.
+// The cold DC predictor defers both heat and its derivative. A warm
+// relative update can still lag the derivative alone, as before.
+namespace {
+struct DissipationStartup {
+    explicit DissipationStartup(bool lag, bool defer = false) {
+        SimControl::lagDissipationJacobian = lag;
+        SimControl::deferInitialPower = defer;
+    }
+    ~DissipationStartup() {
+        SimControl::lagDissipationJacobian = false;
+        SimControl::deferInitialPower = false;
+    }
+};
+}
+
+// A separate path leaves the legacy and multigrid stopping rules unchanged.
 void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
     if(requestedIterations==0) requireValidErr(err);
     const double relative=requestedIterations ? RunData{}.err : err;
@@ -147,17 +162,19 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
     double stateError=0, balanceError=0;
     const unsigned limit=requestedIterations?requestedIterations:
         optimization::maxIterations?optimization::maxIterations:(timeStep?100u:101u);
-    refresh(!timeStep);
+    {
+        // Before the first electrical solve the entire supply voltage can
+        // appear on a single half-cell. Do not feed this fictitious heat
+        // into the initial thermal predictor. Keep every other heat source.
+        const bool cold = !timeStep && !requestedIterations && !circuitsWithDCState.contains(fullCircuitID);
+        DissipationStartup predictor(cold, cold);
+        refresh(!timeStep);
+    }
     (void)measure(false); // Reject an invalid starting physical state before reduction.
     do {
         // One block-Picard startup update avoids a negative linearized
-        // Joule source when a voltage drop first collapses from its initial
-        // guess. Only the Jacobian is lagged; actual power, residuals and
-        // all material/boundary guards are evaluated without modification.
-        struct DissipationStartup {
-            explicit DissipationStartup(bool use) { SimControl::lagDissipationJacobian=use; }
-            ~DissipationStartup() { SimControl::lagDissipationJacobian=false; }
-        };
+        // Joule source during startup. Every candidate, including the first,
+        // is tested with the full physical heat, residuals and guards.
         const bool search=backtrack && curretIterN>0;
         double oldMerit=0;
         if(search){
@@ -233,9 +250,13 @@ void Simulation::runDC(uns requestedIterations) {
     bench_now("start DC");
     CircuitStorage::CalculateControllersDC(fullCircuitID);
     bench_now("CalculateControllersDC");
-    CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
-    bench_now("CalculateValuesAndCurrentsDC");
-    CircuitStorage::ForwsubsBacksubsDC(fullCircuitID);
+    {
+        const bool cold = !requestedIterations && !circuitsWithDCState.contains(fullCircuitID);
+        DissipationStartup predictor(cold, cold);
+        CircuitStorage::CalculateValuesAndCurrentsDC(fullCircuitID);
+        bench_now("CalculateValuesAndCurrentsDC");
+        CircuitStorage::ForwsubsBacksubsDC(fullCircuitID);
+    }
     ComponentBase::DefectCollector firstVoltageDefect =
         gc.fullCircuitInstances[fullCircuitID].component->collectVoltageDefectDC();
     bench_now("ForwsubsBacksubsDC");

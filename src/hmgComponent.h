@@ -67,7 +67,13 @@ public:
     inline static NodeVariable stepError;       // relative error of the current iteration compared to the previous
     inline static std::atomic<uns> nNonlinComponents = 0; // actual number of nonlinear components in the network; if 0 => no more than 1 DC / timestep iteration needed
     inline static bool preparingSmallSignal = false; // Do not overwrite capacitor DC current/history.
-    inline static bool lagDissipationJacobian = false; // First relative-solve update only; physical currents remain exact.
+    inline static bool lagDissipationJacobian = false;
+    inline static bool deferInitialPower = false;
+    static rvt dissipationDC(rvt power) noexcept {
+        // Never hide a nonfinite initial state. Only the cold DC predictor
+        // omits the heat from the still unsolved distribution of voltages.
+        return deferInitialPower && std::isfinite(power) ? rvt0 : power;
+    }
     inline static std::atomic<uns> nComponents = 0; // actual number of components in the network
     //***********************************************************************
     static void setInitialDC() noexcept { timeStepStart.setValueDC(rvt0); timeStepStop.setValueDC(rvt0); dt.setValueDC(rvt0); }
@@ -696,7 +702,7 @@ public:
         if(isDC) {
             rvt V = N[0]->getValueDC() - N[1]->getValueDC();
             rvt I = componentValue.getValueDC() * V;
-            PDC = I * V;
+            PDC = SimControl::dissipationDC(I * V);
             rvt P1 = PDC * share.get();
             rvt P2 = PDC - P1;
             componentCurrent.setValueDC(I);
@@ -987,7 +993,7 @@ public:
         if(isDC) {
             rvt V = N[0]->getValueDC() - N[1]->getValueDC();
             rvt I = componentValue.getValueDC() * V;
-            PDC = I * V;
+            PDC = SimControl::dissipationDC(I * V);
             rvt P1 = PDC * share.get();
             rvt P2 = PDC - P1;
             componentCurrent.setValueDC(I);
@@ -2939,7 +2945,7 @@ public:
             externalNodes[0]->addPhysicalCurrentDC(Ifull);
             externalNodes[1]->addPhysicalCurrentDC(-Ifull);
 
-            PDC = -Ifull * V;
+            PDC = SimControl::dissipationDC(-Ifull * V);
             rvt P1 = PDC * pars[0].get(); // dissipated power share
             rvt P2 = PDC - P1;
             externalNodes[2]->addPhysicalCurrentDC(P1);
@@ -3415,7 +3421,7 @@ public:
             IMD = -Ifull - externalNodes[2]->getValueDC() * 1.0; // RM = 1 Ohm
             externalNodes[2]->addPhysicalEquationDC(IMD, std::abs(Ifull)+std::abs(externalNodes[2]->getValueDC()), externalNodes[0], NodeVariable::ConvergenceRole::FlowMonitor);
 
-            PDC = -Ifull * V;
+            PDC = SimControl::dissipationDC(-Ifull * V);
             rvt P1 = PDC * pars[0].get(); // dissipated power share
             rvt P2 = PDC - P1;
             externalNodes[3]->addPhysicalCurrentDC(P1);
