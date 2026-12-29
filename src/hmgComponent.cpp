@@ -7,6 +7,9 @@
 
 //***********************************************************************
 #include "hmgComponent.h"
+#include <limits>
+#include <unordered_map>
+#include <chrono>
 #include "hmgOptimization.h"
 #include "hmgMultigrid.hpp"
 //***********************************************************************
@@ -2582,7 +2585,7 @@ void ComponentSubCircuit::solveDC() {
 
 
 //***********************************************************************
-void ComponentSubCircuit::relaxDC(uns nRelax) {
+void ComponentSubCircuit::relaxDC(uns nRelax, rvt weight, bool finalFullStep) {
 //***********************************************************************
     const bool nonlinear = SimControl::nNonlinComponents != 0;
     const auto updateValues = [this]() {
@@ -2594,18 +2597,19 @@ void ComponentSubCircuit::relaxDC(uns nRelax) {
         updateValues();
 
     for (uns i = 0; i < nRelax; i++) {
+        const rvt w = (finalFullStep && i + 1 == nRelax) ? 1. : weight;
         if (isContainedComponentWithInternalNode) {
             if (nonlinear)
                 updateValues();
             loadFtoD(true);
             calculateCurrent(true);
-            GaussSeidelRed(true);
+            GaussSeidelRed(true, w);
         }
         if (nonlinear)
             updateValues();
         loadFtoD(true);
         calculateCurrent(true);
-        GaussSeidelBlack(true);
+        GaussSeidelBlack(true, w);
     }
 }
 
@@ -3198,11 +3202,13 @@ static bool compatibleCopy(const ComponentBase& fine, const ComponentBase& coars
     return true;
 }
 //***********************************************************************
-void hmgMultigrid::solveDC() {
+void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
 //***********************************************************************
     CircuitStorage& gc = CircuitStorage::getInstance();
     if (levels.empty())
         throw hmgExcept("hmgMultigrid::solveDC", "No multigrid level.");
+    if (!std::isfinite(err) || err <= rvt0)
+        throw hmgExcept("hmgMultigrid::solveDC", "Invalid ERR=%g.", err);
     for (const auto& level : levels) {
         const auto& fine = *gc.fullCircuitInstances[level.indexFineFullCircuit].component;
         const auto& coarse = *gc.fullCircuitInstances[level.indexCoarseFullCircuit].component;
@@ -3219,6 +3225,7 @@ void hmgMultigrid::solveDC() {
                     throw hmgExcept("hmgMultigrid::solveDC", "Incompatible COPY pair %u.", i);
         }
     }
+    curretIterN = 0;
     gc.fullCircuitInstances[levels[0].indexCoarseFullCircuit].component->deleteF(true);
     gc.fullCircuitInstances[levels[0].indexCoarseFullCircuit].component->solveDC();
     for (uns iDestLevel = 0; iDestLevel < levels.size(); iDestLevel++) {
@@ -3227,8 +3234,56 @@ void hmgMultigrid::solveDC() {
         gc.fullCircuitInstances[destLevel.indexFineFullCircuit].component->deleteF(true);
         gc.fullCircuitInstances[destLevel.indexFineFullCircuit].component->prolongateUDC(destLevel, *this);
 
-        for (uns iV = 0; iV < nVcycles; iV++) {
-            rvt truncationError = rvt0;
+        // Intermediate levels provide a starting value. Only the finest
+        // physical problem must meet the requested DC accuracy.
+        const bool finest = iDestLevel + 1 == levels.size();
+        const uns limit = finest ? (requestedCycles ? requestedCycles : (maxCycles ? maxCycles : nVcycles))
+                                 : (nVcycles ? 1u : 0u);
+        ComponentSubCircuit& destGrid = *gc.fullCircuitInstances[destLevel.indexFineFullCircuit].component;
+        std::vector<NodeVariable*> nodes;
+        std::vector<rvt> previous, smallState;
+        std::vector<uns> group;
+        if (finest && limit) {
+            destGrid.collectConvergenceNodes(nodes);
+            previous.reserve(nodes.size());
+            // A large signal must not mask a weak, independent network
+            // just because they share a reference rail. Join only unknowns
+            // that occur together on an enabled component.
+            std::unordered_map<NodeVariable*, uns> index;
+            index.reserve(nodes.size());
+            group.reserve(nodes.size());
+            for (uns i = 0; i < nodes.size(); i++) {
+                previous.push_back(nodes[i]->getValueDC());
+                const auto found = index.emplace(nodes[i], i);
+                group.push_back(found.first->second);
+            }
+            auto root = [&](uns i) {
+                while (i != group[i]) {
+                    group[i] = group[group[i]];
+                    i = group[i];
+                }
+                return i;
+            };
+            destGrid.visitDCElements([&](ComponentBase& comp) {
+                uns first = unsMax;
+                for (uns j = 0; j < comp.getModel().getN_ExternalNodes(); j++) {
+                    const auto pos = index.find(comp.getNode(j));
+                    if (pos == index.end()) continue;
+                    const uns other = root(pos->second);
+                    if (first == unsMax) first = other;
+                    else group[other] = first;
+                }
+            });
+            for (uns i = 0; i < group.size(); i++)
+                group[i] = root(i);
+            smallState.resize(nodes.size());
+        }
+        uns post = nPostSmoothings;
+        rvt lastError = std::numeric_limits<rvt>::infinity();
+        const auto started = std::chrono::steady_clock::now();
+        for (uns iV = 0; iV < limit; iV++) {
+            // Iteration zero is reserved for initialization laws.
+            curretIterN = iV + 1;
 
             // downward line of the V
 
@@ -3244,7 +3299,7 @@ void hmgMultigrid::solveDC() {
 
                 // relax
 
-                hGrid.relaxDC(nPreSmoothings);
+                hGrid.relaxDC(nPreSmoothings, damping);
                 //hGrid.printNodesDC();
                 //HGrid.printNodesDC();
 
@@ -3266,9 +3321,7 @@ void hmgMultigrid::solveDC() {
 
                 // fH
 
-                rvt truncErr = hGrid.restrictFDDC(hLevel, *this); // fH = R(fh) + dH – R(dh)
-                if (iDown == iDestLevel)
-                    truncationError = truncErr;
+                hGrid.restrictFDDC(hLevel, *this); // fH = R(fh) + R(dh) - dH
 
             } while (iDown != 0);
 
@@ -3290,18 +3343,81 @@ void hmgMultigrid::solveDC() {
 
                 // relax
 
-                hGrid.relaxDC(nPostSmoothings);
+                // The last undamped sweep also solves uncoupled diagonal rows exactly.
+                hGrid.relaxDC(iUp == iDestLevel ? post : nPostSmoothings, damping, true);
             }
 
-            // residual
-
-            ComponentSubCircuit& destGrid = *gc.fullCircuitInstances[destLevel.indexFineFullCircuit].component;
+            if (!finest) continue;
+            // Re-evaluate the physical equations, without a coarse-grid RHS.
             destGrid.calculateValueDC();
             destGrid.deleteD(true);
-            destGrid.calculateCurrent(true);
-            [[maybe_unused]] rvt residual = destGrid.calculateResidual(true); // the residual and the truncationError would be (sqrt(this thing) / nodenum) but not needed
-            //if (residual < errorRate * truncationError)
-            //    iV = nVcycles; // break
+            for (NodeVariable* node : nodes)
+                node->clearPhysicalMagnitude();
+            {
+                const bool saved = optimization::relativeConvergence;
+                optimization::relativeConvergence = true;
+                destGrid.calculateCurrent(true);
+                optimization::relativeConvergence = saved;
+            }
+            CircuitStorage::RequireValidFunctionState(destLevel.indexFineFullCircuit);
+            rvt maxChange = rvt0;
+            rvt maxBalance = rvt0;
+            const rvt eps = std::numeric_limits<rvt>::epsilon();
+            std::fill(smallState.begin(), smallState.end(), rvt0);
+            for (uns i = 0; i < nodes.size(); i++) {
+                rvt& peak = smallState[group[i]];
+                peak = (std::max)(peak, std::abs(nodes[i]->getValueDC()));
+            }
+            uns worst = 0;
+            for (uns i = 0; i < nodes.size(); i++) {
+                const NodeVariable& node = *nodes[i];
+                const rvt u = node.getValueDC();
+                const rvt d = node.getDDC();
+                const rvt m = node.extension->physicalMagnitude.loadRvt(node.isConcurrent);
+                if (!std::isfinite(u) || !std::isfinite(previous[i]) || !std::isfinite(d) || !std::isfinite(m))
+                    throw hmgExcept("hmgMultigrid::solveDC", "Non-finite value in cycle %u, node %u.", iV + 1, i);
+                const rvt scale = (std::max)(std::abs(u), std::abs(previous[i]));
+                const rvt change = std::abs(u - previous[i]) / (1. + scale);
+                // Use the physical branch sum for relative balance. The diagonal
+                // converts the near-zero state allowance and rounding in u to
+                // the units of this equation, even for very weak conductances.
+                const rvt peak = (std::min)(smallState[group[i]], rvt(1.));
+                const rvt du = err * std::sqrt(eps) * peak + 16. * eps * scale;
+                const rvt allowed = err * m + du * std::abs(node.getYiiDC());
+                if (!std::isfinite(allowed) || !std::isfinite(change))
+                    throw hmgExcept("hmgMultigrid::solveDC", "Invalid scale in cycle %u, node %u.", iV + 1, i);
+                const rvt balance = d == rvt0 ? rvt0 : (allowed > rvt0 ? std::abs(d) / allowed :
+                                                       std::numeric_limits<rvt>::infinity());
+                maxChange = (std::max)(maxChange, change);
+                if (balance > maxBalance) {
+                    maxBalance = balance;
+                    worst = i;
+                }
+                previous[i] = u;
+            }
+            const rvt error = (std::max)(maxChange / err, maxBalance);
+            const bool converged = error <= 1.;
+            // A coarse correction can leave short waves on the finest grid.
+            // Increase only its post-smoothing if eight cycles do not remove
+            // a decade of error and the state is still changing. When only
+            // local balance remains, keep working at the current cost.
+            // Never adapt an explicitly fixed run.
+            if (!requestedCycles && !converged && iV + 1 < limit && (iV + 1) % 8 == 0) {
+                if (maxChange > err && error > lastError / 10. && post < 32)
+                    post = (std::min)(2 * post, 32u);
+                lastError = error;
+            }
+            if (iV + 1 == limit || (!requestedCycles && converged)) {
+                if (!requestedCycles && !converged)
+                    throw hmgExcept("hmgMultigrid::solveDC",
+                        "Did not converge in %u V-cycles: change=%g ERR=%g balance/limit=%g node=%u d=%g.",
+                        iV + 1, maxChange, err, maxBalance, worst, nodes[worst]->getDDC());
+                const double mean = std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+                    .count() / (iV + 1);
+                std::printf("Multigrid DC: cycles=%u change=%.9g ERR=%.9g balance/limit=%.9g post=%u mean_s=%.9g %s\n",
+                    iV + 1, maxChange, err, maxBalance, post, mean, converged ? "converged" : "fixed count, not converged");
+                break;
+            }
         }
     }
 }

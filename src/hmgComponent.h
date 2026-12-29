@@ -168,6 +168,7 @@ public:
     virtual void calculateCurrent([[maybe_unused]] bool isDC) noexcept = 0;
     virtual void forwsubs([[maybe_unused]] bool isDC) = 0;
     virtual void backsubs([[maybe_unused]] bool isDC) = 0;
+    virtual void dampedJacobiDC(rvt) noexcept { jacobiIteration(true); }
     virtual void jacobiIteration([[maybe_unused]] bool isDC) noexcept = 0;
     virtual rvt recursiveProlongRestrictCopy([[maybe_unused]] bool isDC, [[maybe_unused]] RecursiveProlongRestrictType type, [[maybe_unused]] ComponentBase* coarse) noexcept = 0;
     virtual rvt calculateResidual([[maybe_unused]] bool isDC) const noexcept = 0;
@@ -4161,16 +4162,23 @@ public:
         GaussSeidelBlack(isDC);
     }
     //***********************************************************************
-    void GaussSeidelRed([[maybe_unused]] bool isDC) {
+    void dampedJacobiDC(rvt weight) noexcept override {
+        GaussSeidelRed(true, weight);
+        GaussSeidelBlack(true, weight);
+    }
+    void GaussSeidelRed([[maybe_unused]] bool isDC, rvt weight = 1.) {
     // TO PARALLEL
     //***********************************************************************
         [[maybe_unused]] const ModelSubCircuit& model = static_cast<const ModelSubCircuit&>(*pModel);
         
         for (auto& comp : components)
-            if (comp->isEnabled) comp->jacobiIteration(isDC);
+            if (comp->isEnabled) {
+                if (isDC) comp->dampedJacobiDC(weight);
+                else comp->jacobiIteration(false);
+            }
     }
     //***********************************************************************
-    void GaussSeidelBlack([[maybe_unused]] bool isDC) {
+    void GaussSeidelBlack([[maybe_unused]] bool isDC, rvt weight = 1.) {
     // TO PARALLEL
     //***********************************************************************
         const ModelSubCircuit& model = static_cast<const ModelSubCircuit&>(*pModel);
@@ -4180,7 +4188,7 @@ public:
                 crvt y = internalNodesAndVars[i].getYiiDC();
                 crvt d = internalNodesAndVars[i].getDDC();
                 if (y != rvt0)
-                    internalNodesAndVars[i].incValue0DC(d / y);
+                    internalNodesAndVars[i].incValue0DC(weight * (d / y));
             }
         }
         else {
@@ -4519,7 +4527,17 @@ public:
     }
     //***********************  DC Multigrid Functions  **********************
     void solveDC(); // d0 += f0 kell!
-    void relaxDC(uns nRelax); // f-et is figyelembe kell venni!
+    template<class Visitor>
+    void visitDCElements(const Visitor& visit) {
+        for (auto& comp : components) {
+            if (!comp->isEnabled) continue;
+            if (auto* sub = dynamic_cast<ComponentSubCircuit*>(comp.get()))
+                sub->visitDCElements(visit);
+            else
+                visit(*comp);
+        }
+    }
+    void relaxDC(uns nRelax, rvt weight = 1., bool finalFullStep = false); // f-et is figyelembe kell venni!
     void prolongateUDC(const FineCoarseConnectionDescription&, const hmgMultigrid&);
     void restrictUDC(const FineCoarseConnectionDescription&, const hmgMultigrid&);
     rvt restrictFDDC(const FineCoarseConnectionDescription&, const hmgMultigrid&);                 // fH = R(fh) + dH – R(dh), ret: truncation error

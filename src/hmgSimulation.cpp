@@ -506,6 +506,9 @@ void Simulation::run(const RunData& runData) {
     // ******************************************************************
 
     if (runData.isMultigrid) {
+        if (analysisType != atDC)
+            throw hmgExcept("Simulation::run", "Multigrid supports DC only.");
+        requireValidErr(err);
         if(!optimization::adaptiveVoltage.empty())throw hmgExcept("ADAPTIVE_VOLTAGE","Multigrid adaptive execution is not implemented");
         if(!optimization::smallSignalOperatingPoints.empty())
             throw hmgExcept("SMALL_SIGNAL_OPERATING_POINT","Operating-point initialization is not implemented for multigrid runs");
@@ -523,7 +526,7 @@ void Simulation::run(const RunData& runData) {
         dtValue = rvt0;
 
         CircuitStorage& gc = CircuitStorage::getInstance();
-        gc.multiGrids[runData.fullCircuitID]->solveDC(); // fullCircuitID used as choosing the multigrid (in most cases only one multigrid is defined => fullCircuitID == 0
+        gc.multiGrids[runData.fullCircuitID]->solveDC(err, runData.iterNumSPD, optimization::maxIterations); // fullCircuitID used as choosing the multigrid (in most cases only one multigrid is defined => fullCircuitID == 0
 #ifdef HMG_DEBUGPRINT
         std::cout << std::endl;
 

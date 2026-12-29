@@ -25,17 +25,18 @@ namespace nsHMG {
 //***********************************************************************
 struct hmgMultigrid {
 //***********************************************************************
-    uns nVcycles = 2;
-    uns nPreSmoothings = 1000;
-    uns nPostSmoothings = 1000;
-    rvt errorRate = 1.0 / 3.0;
+    static constexpr rvt defaultErr = 1.e-9;
+    uns nVcycles = 100; // Maximum on the finest grid; 0 is prolongation only for internal tests.
+    uns nPreSmoothings = 2;
+    uns nPostSmoothings = 2;
+    rvt damping = 0.77;
 
     std::vector<LocalProlongationOrRestrictionInstructions> localNodeRestrictionTypes;
     std::vector<LocalProlongationOrRestrictionInstructions> localNodeProlongationTypes;
     std::vector<FineCoarseConnectionDescription> levels; // 0 is the coarsest multigrid level, sunred level is not included because these are the destination levels
 
     //***********************************************************************
-    void solveDC();
+    void solveDC(rvt err = defaultErr, uns requestedCycles = 0, uns maxCycles = 0);
     //***********************************************************************
 };
 

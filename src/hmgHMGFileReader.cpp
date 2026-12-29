@@ -9,6 +9,7 @@
 //***********************************************************************
 #include <iostream>
 #include "hmgHMGFileReader.h"
+#include "hmgMultigrid.hpp"
 #include "hmgOptimization.h"
 #include <cstdio>
 #include <stack>
@@ -2165,6 +2166,7 @@ void HMGFileRun::Read(ReadALine& reader, char* line, LineInfo& lineInfo) {
     else if (globalNames.multigridNames.contains(token)) {
         data.fullCircuitID = globalNames.multigridNames[token];
         data.isMultigrid = true;
+        data.err = hmgMultigrid::defaultErr;
     }
     else
         throw hmgExcept("HMGFileRun::Read", "unrecognised full circuit name or multigrid name (%s) in %s, line %u: %s", token, reader.getFileName(lineInfo).c_str(), lineInfo.firstLine, line);
