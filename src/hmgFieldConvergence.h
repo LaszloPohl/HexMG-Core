@@ -82,20 +82,62 @@ public:
         }
     }
 
-    double measure(double relative) {
+    // A bound on each potential can also be used for a protected difference.
+    template<class Estimate>
+    double checkBounds(double relative, const Estimate& estimate) const {
+        double largest = 0;
+        for (size_t i = 0; i < members.size(); ++i) {
+            const size_t group = members[i].group;
+            if (group != none)
+                largest = std::max(largest,ratio(estimate.bound(i),maxima[group].scale,relative));
+        }
+        for (const auto& probe : probes) {
+            const auto& member = members[probe.positive];
+            const double b = probe.negative == none ? member.reference :
+                members[probe.negative].node->getValueDC();
+            const double signal = member.node->getValueDC() - b;
+            const double limit = estimate.bound(probe.positive)
+                + (probe.negative == none ? 0. : estimate.bound(probe.negative));
+            largest = std::max(largest,ratio(limit,signal,relative,probe.absolute));
+        }
+        return largest;
+    }
+
+    // On the finest MG level compare the two ends of a whole V-cycle.
+    // Also inspect the remaining diagonal correction in physical units.
+    // This is a local check, not an inverse-Jacobian error bound.
+    double measure(double relative, const std::vector<rvt>* previous = nullptr) {
+        if (previous && previous->size() != members.size())
+            throw hmgExcept("convergence", "Mismatched multigrid field snapshot");
+        const auto beforeValue = [&](size_t i) {
+            return previous ? (*previous)[i] : members[i].node->getAcceptedValueDC();
+        };
+        const auto update = [&](const NodeVariable& node) {
+            if (!previous) return correction(node);
+            const double diagonal = node.getYiiDC();
+            const double defect = node.getDDC();
+            if (!std::isfinite(diagonal) || !std::isfinite(defect))
+                throw hmgExcept("convergence", "Non-finite fine-grid residual");
+            if (diagonal == 0) {
+                if (defect != 0) throw hmgExcept("convergence", "Nonzero fine-grid residual on a zero diagonal");
+                return 0.;
+            }
+            return defect / diagonal;
+        };
         std::fill(maxima.begin(), maxima.end(), Maximum{});
         fieldError = probeError = storedError = correctionError = fieldStorage = 0;
         bool active = false;
-        for (const auto& member : members) {
+        for (size_t i = 0; i < members.size(); ++i) {
+            const auto& member = members[i];
             const auto& node = *member.node;
-            const double step = correction(node);
+            const double step = update(node);
             if (member.group == none || node.convergenceRole != NodeVariable::ConvergenceRole::Potential) continue;
             auto& m = maxima[member.group];
             active = true;
             ++m.count;
             const double signal = node.getValueDC() - member.reference;
-            const double change = node.getValueDC() - node.getAcceptedValueDC();
-            const double remainder = pendingTail(node);
+            const double change = node.getValueDC() - beforeValue(i);
+            const double remainder = previous ? 0. : pendingTail(node);
             m.scale = std::max(m.scale, std::abs(signal + remainder));
             m.change = std::max({m.change, std::abs(step), std::abs(change)});
             m.storage = std::max(m.storage, std::abs(remainder));
@@ -113,12 +155,12 @@ public:
             if (a.convergenceRole != NodeVariable::ConvergenceRole::Potential ||
                 (b && b->convergenceRole != NodeVariable::ConvergenceRole::Potential))
                 throw hmgExcept("convergence", "FIELD_PROBE cannot target an auxiliary current");
-            const double before = a.getAcceptedValueDC() - (b ? b->getAcceptedValueDC() : member.reference);
+            const double before = beforeValue(probe.positive) - (b ? beforeValue(probe.negative) : member.reference);
             const double after = a.getValueDC() - (b ? b->getValueDC() : member.reference);
-            const double step = correction(a) - (b ? correction(*b) : 0.);
+            const double step = update(a) - (b ? update(*b) : 0.);
             // A small difference between two large numbers may be impossible
             // to resolve even when their individual corrections are tiny.
-            const double remainder = pendingTail(a) - (b ? pendingTail(*b) : 0.);
+            const double remainder = previous ? 0. : pendingTail(a) - (b ? pendingTail(*b) : 0.);
             const double signal = after + remainder;
             const double error = std::max(std::abs(step), std::abs(after - before));
             storedError = std::max(storedError, ratio(std::abs(remainder), signal, relative, probe.absolute));

@@ -1,6 +1,6 @@
 # A teljes mező és a kiemelt mérések pontossága
 
-Az optimalizált solverben a FIELD a közvetlen DC-megoldás és az időlépések opcionális leállási feltétele. A régebbi és a RELATIVE mód működése megmarad. A közvetlen futásnál az ERR adja a mező relatív pontossági célját. Megadott iterációszám esetén nincs ilyen igazolás. Az AC- és multigrid-eljáráshoz külön hibavizsgálat szükséges.
+Az optimalizált solverben a FIELD a közvetlen és a multigrid DC-megoldás, valamint az időlépések opcionális leállási feltétele. A régebbi és a RELATIVE mód működése megmarad. A közvetlen futásnál az ERR adja a mező relatív pontossági célját. Megadott iterációszám esetén nincs ilyen igazolás. Az AC-eljáráshoz külön hibavizsgálat szükséges.
 
 ## Példa két melegedéssel
 
@@ -43,3 +43,17 @@ A naplóban a field, probe és balance a megengedett értékhez viszonyított ar
 A kapcsolásban megadott függvények és más alkatrészek nem váltanak át általános kiterjesztett pontosságra. A kompenzáció az iteráción belüli állapotösszeadásra és az állandó vezetésű ágakra vonatkozik. A magasabb memóriaigényhez a visszalépéshez megőrzött állapot is hozzájárul.
 
 A [parancssori próba](../tests/field_runtime.py) ellenőrzi a lehűlést, külön mezőket, az ábrázolhatóság alatti kis jelet, hibás beállításokat, a nulla jelet és a rövid iterációs korlátot.
+
+## Multigrid és a lassan eltűnő közös hiba
+
+A `.RUN MG DC INITIAL ERR=1e-4` sor mellett ugyanaz az OPTIONAL blokk használható. A FIELD_NODE és a FIELD_PROBE helye mindig a legfinomabb áramkör. Két egymást követő V-ciklusnak kell teljesítenie a követelményeket. A solver összeveti a teljes ciklus előtti és utáni állapotot. Újraszámolja a finom rács áramait az eredeti forrásokkal, és figyeli az egyenletek maradéka osztva a helyi főátlóval adódó korrekciót is. Ezek helyi becslések. Erős csatolásnál a főátlós becslés a tényleges hibánál jóval kisebb lehet.
+
+Két pont között legyen 1 S, és mindkét pontból a föld felé 10⁻⁹ S vezetés. Az egyik pont +1 A, a másik −1 A gerjesztést kap. Az első pontba további 2 nA-t adunk. A két egyenlet összege megadja, hogy a potenciálok átlaga 1 V. A két potenciál közel 1,5 és 0,5 V. Ha a durva áramkör túl erősen kötődik a földhöz, az átlag nagyon lassan változhat. Az első próbaváltozat a két értéket közel +0,5 és −0,5 V-nál is elfogadta.
+
+**Kiegészítő ellenőrzés állandó pozitív vezetéseknél.** Az ellenállásokból és független áramforrásokból álló hálózatban a solver a legjobb vezető élekkel kezdve feszítőfát épít. A rögzített potenciálok korrekciója mind nulla, ezért ezek a fa közös gyökeréhez kapcsolódhatnak. Az egyes csomópontok áramhiányát a fa mentén összegzi a gyökér felé. A fa egy ágán az alatta összegyűlt áram folyik.
+
+Legyen E = Σ Rₑ Iₑ² ennek az árameloszlásnak a teljesítménye. Az egyenletrendszer pontos korrekciójához tartozó árameloszlás energiája legfeljebb E, mert az összes azonos csomóponti mérlegű eloszlás közül a rezisztív hálózaté minimális. A csomópont és a gyökér közötti út ellenállásösszege legyen R. A Cauchy–Schwarz-egyenlőtlenséggel a csomópont potenciálhibájának felső becslése √R · √E. Különálló hálózatoknál E-t külön számoljuk. Két pont különbségére a két becslés összegét használjuk. Az összefüggés a számított áramhiányokra érvényes, az ágáramok képzésének kerekítési hibáját nem korlátozza.
+
+Túl nagy becslésnél a fa feszültségeséseiből javítási irány készül. Az irány mentén a teljes vezetési hálózat adja az energiát minimalizáló lépéshosszt. A következő ciklusok ismét az eredeti egyenleteket ellenőrzik. A naplóban a `bound/limit` a becslés és a cél aránya, a `corrections` a kiegészítő lépések száma. Vezérelt vagy negatív vezetésű áramkörnél ez az energiaminimum nem feltételezhető, ott a ciklus és a helyi mérleg ellenőrzése működik.
+
+A [89 ellenőrzés](../tests/field_multigrid_runtime.py) közt szerepel a gyenge földelés 28 változata, a külön védett kis jel, a hibásan megadott durva szint, a rögzített ciklusszám és a referencia nélküli hálózat.

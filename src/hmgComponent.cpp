@@ -12,6 +12,8 @@
 #include <chrono>
 #include "hmgOptimization.h"
 #include "hmgMultigrid.hpp"
+#include "hmgFieldConvergence.h"
+#include "hmgPassiveCorrection.h"
 //***********************************************************************
 
 
@@ -3243,40 +3245,69 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
         std::vector<NodeVariable*> nodes;
         std::vector<rvt> previous, smallState;
         std::vector<uns> group;
+        const bool fieldMode = finest && optimization::fieldConvergence && !requestedCycles;
+        convergence::FieldCheck fields;
+        convergence::PassiveCorrection passive;
+        double passiveRatio = -1.;
+        uns corrections = 0;
+        uns confirmations = 0;
         if (finest && limit) {
             destGrid.collectConvergenceNodes(nodes);
-            previous.reserve(nodes.size());
-            // A large signal must not mask a weak, independent network
-            // just because they share a reference rail. Join only unknowns
-            // that occur together on an enabled component.
-            std::unordered_map<NodeVariable*, uns> index;
-            index.reserve(nodes.size());
-            group.reserve(nodes.size());
-            for (uns i = 0; i < nodes.size(); i++) {
-                previous.push_back(nodes[i]->getValueDC());
-                const auto found = index.emplace(nodes[i], i);
-                group.push_back(found.first->second);
+            if (fieldMode) {
+                const auto circuit = destLevel.indexFineFullCircuit;
+                std::sort(nodes.begin(), nodes.end(), std::less<NodeVariable*>{});
+                nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+                for (auto* node : nodes) node->convergenceProfile.reset();
+                const auto resolve = [&](const auto& option) {
+                    auto* node = const_cast<NodeVariable*>(&CircuitStorage::limitNode(circuit, option.id));
+                    if (!std::binary_search(nodes.begin(), nodes.end(), node, std::less<NodeVariable*>{}))
+                        throw hmgExcept("convergence", "Unsolved fine-grid node: %s", option.node.c_str());
+                    return node;
+                };
+                for (const auto& level : levels) {
+                    for (const auto& item : optimization::fieldNodes)
+                        if (item.circuitId == level.indexCoarseFullCircuit)
+                            throw hmgExcept("convergence", "FIELD_NODE must target the finest grid");
+                    for (const auto& probe : optimization::fieldProbes)
+                        if (probe.positive.circuitId == level.indexCoarseFullCircuit)
+                            throw hmgExcept("convergence", "FIELD_PROBE must target the finest grid");
+                }
+                fields.prepare(circuit, nodes, resolve);
+                for (const auto* node : nodes) previous.push_back(node->getValueDC());
+            } else {
+                previous.reserve(nodes.size());
+                // A large signal must not mask a weak, independent network
+                // just because they share a reference rail. Join only unknowns
+                // that occur together on an enabled component.
+                std::unordered_map<NodeVariable*, uns> index;
+                index.reserve(nodes.size());
+                group.reserve(nodes.size());
+                for (uns i = 0; i < nodes.size(); i++) {
+                    previous.push_back(nodes[i]->getValueDC());
+                    const auto found = index.emplace(nodes[i], i);
+                    group.push_back(found.first->second);
+                }
+                auto root = [&](uns i) {
+                    while (i != group[i]) {
+                        group[i] = group[group[i]];
+                        i = group[i];
+                    }
+                    return i;
+                };
+                destGrid.visitDCElements([&](ComponentBase& comp) {
+                    uns first = unsMax;
+                    for (uns j = 0; j < comp.getModel().getN_ExternalNodes(); j++) {
+                        const auto pos = index.find(comp.getNode(j));
+                        if (pos == index.end()) continue;
+                        const uns other = root(pos->second);
+                        if (first == unsMax) first = other;
+                        else group[other] = first;
+                    }
+                });
+                for (uns i = 0; i < group.size(); i++)
+                    group[i] = root(i);
+                smallState.resize(nodes.size());
             }
-            auto root = [&](uns i) {
-                while (i != group[i]) {
-                    group[i] = group[group[i]];
-                    i = group[i];
-                }
-                return i;
-            };
-            destGrid.visitDCElements([&](ComponentBase& comp) {
-                uns first = unsMax;
-                for (uns j = 0; j < comp.getModel().getN_ExternalNodes(); j++) {
-                    const auto pos = index.find(comp.getNode(j));
-                    if (pos == index.end()) continue;
-                    const uns other = root(pos->second);
-                    if (first == unsMax) first = other;
-                    else group[other] = first;
-                }
-            });
-            for (uns i = 0; i < group.size(); i++)
-                group[i] = root(i);
-            smallState.resize(nodes.size());
         }
         uns post = nPostSmoothings;
         rvt lastError = std::numeric_limits<rvt>::infinity();
@@ -3350,6 +3381,10 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             if (!finest) continue;
             // Re-evaluate the physical equations, without a coarse-grid RHS.
             destGrid.calculateValueDC();
+            if (fieldMode && SimControl::nNonlinComponents) {
+                destGrid.deleteYii(true);
+                destGrid.calculateYiiDC();
+            }
             destGrid.deleteD(true);
             for (NodeVariable* node : nodes)
                 node->clearPhysicalMagnitude();
@@ -3362,41 +3397,67 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             CircuitStorage::RequireValidFunctionState(destLevel.indexFineFullCircuit);
             rvt maxChange = rvt0;
             rvt maxBalance = rvt0;
-            const rvt eps = std::numeric_limits<rvt>::epsilon();
-            std::fill(smallState.begin(), smallState.end(), rvt0);
-            for (uns i = 0; i < nodes.size(); i++) {
-                rvt& peak = smallState[group[i]];
-                peak = (std::max)(peak, std::abs(nodes[i]->getValueDC()));
-            }
             uns worst = 0;
-            for (uns i = 0; i < nodes.size(); i++) {
-                const NodeVariable& node = *nodes[i];
-                const rvt u = node.getValueDC();
-                const rvt d = node.getDDC();
-                const rvt m = node.extension->physicalMagnitude.loadRvt(node.isConcurrent);
-                if (!std::isfinite(u) || !std::isfinite(previous[i]) || !std::isfinite(d) || !std::isfinite(m))
-                    throw hmgExcept("hmgMultigrid::solveDC", "Non-finite value in cycle %u, node %u.", iV + 1, i);
-                const rvt scale = (std::max)(std::abs(u), std::abs(previous[i]));
-                const rvt change = std::abs(u - previous[i]) / (1. + scale);
-                // Use the physical branch sum for relative balance. The diagonal
-                // converts the near-zero state allowance and rounding in u to
-                // the units of this equation, even for very weak conductances.
-                const rvt peak = (std::min)(smallState[group[i]], rvt(1.));
-                const rvt du = err * std::sqrt(eps) * peak + 16. * eps * scale;
-                const rvt allowed = err * m + du * std::abs(node.getYiiDC());
-                if (!std::isfinite(allowed) || !std::isfinite(change))
-                    throw hmgExcept("hmgMultigrid::solveDC", "Invalid scale in cycle %u, node %u.", iV + 1, i);
-                const rvt balance = d == rvt0 ? rvt0 : (allowed > rvt0 ? std::abs(d) / allowed :
-                                                       std::numeric_limits<rvt>::infinity());
-                maxChange = (std::max)(maxChange, change);
-                if (balance > maxBalance) {
-                    maxBalance = balance;
-                    worst = i;
+            if (fieldMode) {
+                const double stateRatio = fields.measure(err, &previous);
+                maxChange = stateRatio * err;
+                for (uns i = 0; i < nodes.size(); ++i) {
+                    const auto& node = *nodes[i];
+                    const double ratio = node.relativeBalanceError(optimization::fieldBalanceRelative);
+                    if (ratio > maxBalance) {
+                        maxBalance = ratio;
+                        worst = i;
+                    }
+                    previous[i] = node.getValueDC();
                 }
-                previous[i] = u;
+            } else {
+                const rvt eps = std::numeric_limits<rvt>::epsilon();
+                std::fill(smallState.begin(), smallState.end(), rvt0);
+                for (uns i = 0; i < nodes.size(); i++) {
+                    rvt& peak = smallState[group[i]];
+                    peak = (std::max)(peak, std::abs(nodes[i]->getValueDC()));
+                }
+                for (uns i = 0; i < nodes.size(); i++) {
+                    const NodeVariable& node = *nodes[i];
+                    const rvt u = node.getValueDC();
+                    const rvt d = node.getDDC();
+                    const rvt m = node.extension->physicalMagnitude.loadRvt(node.isConcurrent);
+                    if (!std::isfinite(u) || !std::isfinite(previous[i]) || !std::isfinite(d) || !std::isfinite(m))
+                        throw hmgExcept("hmgMultigrid::solveDC", "Non-finite value in cycle %u, node %u.", iV + 1, i);
+                    const rvt scale = (std::max)(std::abs(u), std::abs(previous[i]));
+                    const rvt change = std::abs(u - previous[i]) / (1. + scale);
+                    // Use the physical branch sum for relative balance. The diagonal
+                    // converts the near-zero state allowance and rounding in u to
+                    // the units of this equation, even for very weak conductances.
+                    const rvt peak = (std::min)(smallState[group[i]], rvt(1.));
+                    const rvt du = err * std::sqrt(eps) * peak + 16. * eps * scale;
+                    const rvt allowed = err * m + du * std::abs(node.getYiiDC());
+                    if (!std::isfinite(allowed) || !std::isfinite(change))
+                        throw hmgExcept("hmgMultigrid::solveDC", "Invalid scale in cycle %u, node %u.", iV + 1, i);
+                    const rvt balance = d == rvt0 ? rvt0 : (allowed > rvt0 ? std::abs(d) / allowed :
+                                                           std::numeric_limits<rvt>::infinity());
+                    maxChange = (std::max)(maxChange, change);
+                    if (balance > maxBalance) {
+                        maxBalance = balance;
+                        worst = i;
+                    }
+                    previous[i] = u;
+                }
+            }
+            if (fieldMode && ((maxChange <= err && maxBalance <= 1.) || (iV+1)%8 == 0)
+                    && passive.evaluate(destGrid,nodes)) {
+                passiveRatio = fields.checkBounds(err,passive);
+                if (passiveRatio > 1.) {
+                    maxChange = (std::max)(maxChange, rvt(passiveRatio * err));
+                    if (iV+1 < limit) {
+                        passive.improve(nodes);
+                        ++corrections;
+                    }
+                }
             }
             const rvt error = (std::max)(maxChange / err, maxBalance);
-            const bool converged = error <= 1.;
+            confirmations = error <= 1. ? confirmations + 1 : 0;
+            const bool converged = confirmations >= (fieldMode ? 2u : 1u);
             // A coarse correction can leave short waves on the finest grid.
             // Increase only its post-smoothing if eight cycles do not remove
             // a decade of error and the state is still changing. When only
@@ -3408,6 +3469,12 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
                 lastError = error;
             }
             if (iV + 1 == limit || (!requestedCycles && converged)) {
+                if (fieldMode) {
+                    if (passiveRatio >= 0)
+                        std::printf("Multigrid passive: bound/limit=%.9g corrections=%u\n", passiveRatio, corrections);
+                    std::printf("Multigrid FIELD: cycle=%u state/limit=%.9g probe/limit=%.9g balance/limit=%.9g confirmations=%u\n",
+                        iV+1, fields.fieldError, fields.probeError, maxBalance, confirmations);
+                }
                 if (!requestedCycles && !converged)
                     throw hmgExcept("hmgMultigrid::solveDC",
                         "Did not converge in %u V-cycles: change=%g ERR=%g balance/limit=%g node=%u d=%g.",

@@ -564,7 +564,8 @@ void Simulation::run(const RunData& runData) {
         if(!optimization::transientInitialTemperatures.empty())
             throw hmgExcept("TRANSIENT_INITIAL_TEMPERATURE","Thermal initialization is not implemented for multigrid runs");
         if(!optimization::functionGuards.empty()||!optimization::functionRanges.empty())throw hmgExcept("FUNCTION_GUARD","Guarded functions are not implemented for multigrid runs");
-        if(optimization::relativeConvergence) throw hmgExcept("convergence","Relative convergence is not implemented for multigrid runs");
+        if(optimization::relativeConvergence && !optimization::fieldConvergence)
+            throw hmgExcept("convergence","Relative convergence is not implemented for multigrid runs");
 
         if (runData.isInitial)
             SimControl::setInitialDC();
