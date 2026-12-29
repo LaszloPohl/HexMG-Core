@@ -485,7 +485,10 @@ public:
     void calculateCurrent([[maybe_unused]] bool isDC) noexcept override {
     //***********************************************************************
         if(isDC) {
-            rvt I = componentValue.getValueDC() * (N0->getValueDC() - N1->getValueDC());
+            rvt voltage = N0->getValueDC() - N1->getValueDC();
+            if (NodeVariable::compensatedIteration)
+                voltage += N0->fieldTailDC() - N1->fieldTailDC();
+            rvt I = componentValue.getValueDC() * voltage;
             componentCurrent.setValueDC(I);
             N0->addPhysicalCurrentDC(-I);
             N1->addPhysicalCurrentDC(I);

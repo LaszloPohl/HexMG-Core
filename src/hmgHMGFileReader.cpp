@@ -1043,7 +1043,9 @@ void HmgFileReader::ReadFile(const std::string& fileNameWithPath) {
     }
     if (!optimization::convergenceNodes.empty() && !optimization::relativeConvergence)
         throw hmgExcept("convergence", "CONVERGENCE_NODE requires CONVERGENCE RELATIVE");
-    for(auto& option : optimization::convergenceNodes) {
+    if (!optimization::fieldConvergence && (!optimization::fieldNodes.empty() || !optimization::fieldProbes.empty()))
+        throw hmgExcept("convergence", "FIELD_NODE and FIELD_PROBE require CONVERGENCE FIELD");
+    const auto resolveConvergenceNode = [](auto& option) {
         auto& names=HMGFileListItem::globalNames;
         const auto circuit=names.fullCircuitNames.find(option.circuit);
         if(circuit==names.fullCircuitNames.end()) throw hmgExcept("convergence", "Unknown circuit %s",option.circuit.c_str());
@@ -1052,6 +1054,12 @@ void HmgFileReader::ReadFile(const std::string& fileNameWithPath) {
         if(!names.textToDeepInterfaceNodeID(node.data(),option.circuitId,option.id) || option.id.isController ||
            option.id.nodeID.isStepStart || option.id.nodeID.type==nvtBG || option.id.nodeID.type==nvtRail || option.id.nodeID.type==nvtGND)
             throw hmgExcept("convergence", "Expected a solved circuit node: %s",option.node.c_str());
+    };
+    for(auto& option : optimization::convergenceNodes) resolveConvergenceNode(option);
+    for(auto& option : optimization::fieldNodes) resolveConvergenceNode(option);
+    for(auto& probe : optimization::fieldProbes) {
+        resolveConvergenceNode(probe.positive);
+        if (probe.negative.node!="-") resolveConvergenceNode(probe.negative);
     }
 
     //most("Read");

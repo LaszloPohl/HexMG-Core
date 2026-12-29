@@ -37,6 +37,22 @@ struct SmallSignalOperatingPoint { std::string circuit; unsigned circuitId=0; };
 inline std::vector<SmallSignalOperatingPoint> smallSignalOperatingPoints;
 struct ConvergenceProfile { double reference=0, stateAbsolute=1e-6, balanceAbsolute=1e-12; };
 inline bool relativeConvergence = false;
+// FIELD is opt-in. The residual limits are independent of the requested
+// potential accuracy. A separate set of groups is built for each circuit.
+inline bool fieldConvergence = false;
+inline double fieldBalanceRelative = 1.e-8;
+struct FieldNode {
+    std::string circuit, node, group;
+    double reference = 0;
+    unsigned circuitId = 0;
+    DeepInterfaceNodeID id;
+};
+struct FieldProbe {
+    FieldNode positive, negative; // "-" means the positive field's reference
+    double absolute = 0;
+};
+inline std::vector<FieldNode> fieldNodes;
+inline std::vector<FieldProbe> fieldProbes;
 inline ConvergenceProfile convergenceDefault;
 struct NodeConvergenceOption {
     std::string circuit, node;
@@ -106,7 +122,10 @@ inline bool knownHeader(const std::string& header, const std::string& file, unsi
 }
 inline void parse(const std::vector<std::string>& lines, const std::string& file, unsigned openingLine) {
     unsigned nextMax = maxIterations; bool seenMax = maxIterationsSeen;
-    bool nextRelative = relativeConvergence;
+    bool nextRelative = relativeConvergence, nextField = fieldConvergence;
+    double nextBalance = fieldBalanceRelative;
+    auto nextFieldNodes = fieldNodes;
+    auto nextProbes = fieldProbes;
     auto nextProfile = convergenceDefault;
     auto nextNodes = convergenceNodes;
     auto nextLimits = newtonForwardLimits;
@@ -121,6 +140,10 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
     auto nextOperatingPoints = smallSignalOperatingPoints;
     std::set<std::pair<std::string,std::string>> nodeKeys;
     for(const auto& node:nextNodes) nodeKeys.emplace(node.circuit,node.node);
+    for(const auto& node:nextFieldNodes) nodeKeys.emplace(node.circuit,node.node);
+    std::set<std::array<std::string,3>> probeKeys;
+    for(const auto& probe:nextProbes)
+        probeKeys.insert({probe.positive.circuit,probe.positive.node,probe.negative.node});
     std::set<std::array<std::string,3>> limitKeys;
     for(const auto& limit:nextLimits)limitKeys.insert({limit.circuit,limit.anode,limit.cathode});
     std::set<std::pair<std::string,std::string>> adaptiveNodeKeys;
@@ -152,8 +175,32 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
             const auto parsed = std::from_chars(t[1].data(), t[1].data() + t[1].size(), nextMax);
             if (parsed.ec != std::errc{} || parsed.ptr != t[1].data() + t[1].size() || nextMax == 0) fail();
             seenMax = true;
+        } else if (t.size()==5 && ((t[0]=="CONVERGENCE" && t[1]=="FIELD") ||
+                                  t[0]=="FIELD_NODE" || t[0]=="FIELD_PROBE")) {
+            const auto number = [&](size_t i) {
+                double v = 0;
+                const auto end = t[i].data()+t[i].size();
+                const auto result = std::from_chars(t[i].data(),end,v);
+                if (result.ec!=std::errc{} || result.ptr!=end || !std::isfinite(v)) fail();
+                return v;
+            };
+            if (t[0]=="CONVERGENCE") {
+                if (nextRelative || !nextNodes.empty()) fail();
+                nextRelative = nextField = true;
+                nextBalance = number(3);
+                nextProfile.reference = number(2);
+                nextProfile.balanceAbsolute = number(4);
+                if (!(nextBalance>0 && nextBalance<1 && nextProfile.balanceAbsolute>0)) fail();
+            } else if (t[0]=="FIELD_NODE") {
+                if (!nodeKeys.emplace(t[1],t[2]).second) fail();
+                nextFieldNodes.push_back({t[1],t[2],t[3],number(4),0,{}});
+            } else {
+                if (t[2]==t[3] || !probeKeys.insert({t[1],t[2],t[3]}).second || number(4)<0) fail();
+                nextProbes.push_back({{t[1],t[2],{},0,0,{}},{t[1],t[3],{},0,0,{}},number(4)});
+            }
         } else if ((t.size() == 5 && t[0] == "CONVERGENCE" && t[1] == "RELATIVE") ||
                    (t.size() == 6 && t[0] == "CONVERGENCE_NODE")) {
+            if (nextField) fail();
             const bool global = t[0] == "CONVERGENCE";
             ConvergenceProfile profile;
             const auto value = [&](size_t at) {
@@ -264,6 +311,8 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
             nextGuards.push_back(std::move(rule));
         } else fail();
     }
+    fieldConvergence=nextField; fieldBalanceRelative=nextBalance;
+    fieldNodes=std::move(nextFieldNodes); fieldProbes=std::move(nextProbes);
     relativeConvergence=nextRelative; convergenceDefault=nextProfile; convergenceNodes=std::move(nextNodes);
     newtonForwardLimits=std::move(nextLimits);
     adaptiveVoltage=std::move(nextAdaptive);adaptiveVoltageNodes=std::move(nextAdaptiveNodes);

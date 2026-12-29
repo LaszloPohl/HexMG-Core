@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include "hmgOptimization.h"
+#include "hmgFieldConvergence.h"
 //***********************************************************************
 
 
@@ -94,8 +95,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
     nodes.erase(std::unique(nodes.begin(),nodes.end()),nodes.end());
     for(auto* node:nodes) node->convergenceProfile.reset();
     std::set<NodeVariable*> configured;
-    for(const auto& option:optimization::convergenceNodes) {
-        if(option.circuitId!=fullCircuitID) continue;
+    const auto resolve = [&](const auto& option) {
         const ComponentBase* component=storage.fullCircuitInstances[fullCircuitID].component.get();
         for(auto index:option.id.componentID) {
             const auto* sub=dynamic_cast<const ComponentSubCircuit*>(component);
@@ -108,10 +108,27 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
         if(id.nodeID.type!=cdntInternal && id.nodeID.type!=cdntExternal)
             throw hmgExcept("convergence","Not a solved node: %s",option.node.c_str());
         auto* node=const_cast<NodeVariable*>(&storage.getNode(fullCircuitID,id));
-        if(!std::binary_search(nodes.begin(),nodes.end(),node,std::less<NodeVariable*>{}) || !configured.insert(node).second)
+        if(!std::binary_search(nodes.begin(),nodes.end(),node,std::less<NodeVariable*>{}))
+            throw hmgExcept("convergence","Unsolved node: %s",option.node.c_str());
+        return node;
+    };
+    for(const auto& option:optimization::convergenceNodes) {
+        if(option.circuitId!=fullCircuitID) continue;
+        auto* node=resolve(option);
+        if(!configured.insert(node).second)
             throw hmgExcept("convergence","Unsolved or aliased repeated node: %s",option.node.c_str());
         node->convergenceProfile=option.profile;
     }
+    const bool fieldMode = optimization::fieldConvergence && !requestedIterations;
+    const double balanceRelative = fieldMode ? optimization::fieldBalanceRelative : relative;
+    convergence::FieldCheck fields;
+    if (fieldMode) fields.prepare(fullCircuitID, nodes, resolve);
+    struct Compensation {
+        bool previous = NodeVariable::compensatedIteration;
+        explicit Compensation(bool enabled) { NodeVariable::compensatedIteration = enabled; }
+        ~Compensation() { NodeVariable::compensatedIteration = previous; }
+    } compensation(fieldMode);
+    if (fieldMode) for (auto* node : nodes) node->extension->fieldTail = 0;
     const auto refresh=[&](bool timed = false) {
         for(auto* node:nodes) node->clearPhysicalMagnitude();
         CircuitStorage::CalculateControllersDC(fullCircuitID);
@@ -122,10 +139,11 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
     const NodeVariable* stateWorst=nullptr;
     double stateOld=0, stateNew=0, stateAbsolute=0, stateReference=0;
     const auto measure=[&](bool change) {
+        if (change && fieldMode) return fields.measure(relative);
         convergence::Collector result;
         for(auto* node:nodes) {
             try {
-                const double error=change?node->relativeChangeError(relative):node->relativeBalanceError(relative);
+                const double error=change?node->relativeChangeError(relative):node->relativeBalanceError(balanceRelative);
                 if(change && error>result.maximum()) {
                     stateWorst=node;stateOld=node->getAcceptedValueDC();stateNew=node->getValueDC();
                     const auto profile=node->effectiveConvergenceProfile();
@@ -140,26 +158,31 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
         }
         return result.maximum();
     };
-    // Backtrack only adaptive steps; legacy and exact-count runs are unchanged.
+    // Backtrack adaptive steps and FIELD updates. Preserve legacy and fixed counts.
     // Scales are frozen at the previous iterate, so growth of the physical
     // current cannot disguise a growing residual during the search.
-    const bool backtrack=timeStep && !requestedIterations && std::any_of(
+    const bool backtrack=fieldMode || (timeStep && !requestedIterations && std::any_of(
         optimization::adaptiveVoltage.begin(),optimization::adaptiveVoltage.end(),
-        [&](const auto& control){return control.circuitId==fullCircuitID;});
+        [&](const auto& control){return control.circuitId==fullCircuitID;}));
     TimeState iterationCheckpoint;
-    if(backtrack){storage.fullCircuitInstances[fullCircuitID].component->collectTimeState(iterationCheckpoint);iterationCheckpoint.prepare();}
+    if (backtrack) {
+        storage.fullCircuitInstances[fullCircuitID].component->collectTimeState(iterationCheckpoint);
+        if (fieldMode) for (auto* node : nodes) iterationCheckpoint.add(node->extension->fieldTail);
+        iterationCheckpoint.prepare();
+    }
     std::vector<std::pair<double,double>> residualScales;
     if(backtrack)residualScales.resize(nodes.size());
     const auto merit=[&] {
         double sum=0;
         for(size_t i=0;i<nodes.size();++i){
-            const double value=convergence::normalized(nodes[i]->getDDC(),residualScales[i].first,residualScales[i].second,relative);
+            const double value=convergence::normalized(nodes[i]->getDDC(),residualScales[i].first,residualScales[i].second,balanceRelative);
             sum+=value*value;
         }
         return sum;
     };
     curretIterN=0;
     double stateError=0, balanceError=0;
+    unsigned confirmations=0, unresolved=0;
     const unsigned limit=requestedIterations?requestedIterations:
         optimization::maxIterations?optimization::maxIterations:(timeStep?100u:101u);
     {
@@ -175,7 +198,9 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
         // One block-Picard startup update avoids a negative linearized
         // Joule source during startup. Every candidate, including the first,
         // is tested with the full physical heat, residuals and guards.
-        const bool search=backtrack && curretIterN>0;
+        const auto priorLimits = optimization::limitedNewtonSteps;
+        bool shortened = false;
+        const bool search=backtrack && (curretIterN>0 || fieldMode);
         double oldMerit=0;
         if(search){
             for(size_t i=0;i<nodes.size();++i)residualScales[i]={nodes[i]->extension->physicalMagnitude.loadRvt(nodes[i]->isConcurrent),nodes[i]->effectiveConvergenceProfile().balanceAbsolute};
@@ -198,7 +223,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
         balanceError=measure(false);
         if(search && balanceError>1 && merit()>oldMerit){
             double bestMerit=merit(),bestFactor=1;
-            for(unsigned trial=1;trial<=8;++trial){
+            for(unsigned trial=1;trial<=(fieldMode ? 20u : 8u);++trial){
                 const double factor=std::ldexp(1.,-static_cast<int>(trial));
                 iterationCheckpoint.restore();
                 for(auto* node:nodes)node->setVDC(node->getVDC()*factor);
@@ -211,18 +236,42 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
             for(auto* node:nodes)node->setVDC(node->getVDC()*bestFactor);
             stateError=measure(true);CircuitStorage::AcceptIterationDC(fullCircuitID);refresh();
             balanceError=measure(false);
+            shortened = bestFactor < 1;
             std::cout<<"NEWTON_BACKTRACK factor="<<bestFactor<<" merit="<<oldMerit<<" -> "<<bestMerit<<"\n";
+        }
+        if (fieldMode) {
+            // Only a subsequent full solve at the accepted physical state
+            // may confirm a small correction. Never use a damped predictor.
+            if (curretIterN>1 && !shortened && priorLimits==optimization::limitedNewtonSteps &&
+                NodeVariable::alpha==1 && stateError<=1 && balanceError<=1)
+                ++confirmations;
+            else confirmations=0;
+            const bool limitedOutput = (fields.storedError>1 || fields.fieldStorage>1) && fields.correctionError<=.01 &&
+                balanceError<=1 && curretIterN>1 &&
+                !shortened && priorLimits==optimization::limitedNewtonSteps;
+            unresolved = limitedOutput ? unresolved+1 : 0;
+            std::cout << "Field iter " << curretIterN << " field=" << fields.fieldError << " probe="
+                      << fields.probeError << " balance=" << balanceError << " confirmations=" << confirmations
+                      << " storage=" << fields.storedError << " field_storage=" << fields.fieldStorage << std::endl;
+            if (unresolved>=3 && fields.fieldStorage>1)
+                throw ConvergenceFailure("convergence","Circuit %u FIELD cannot resolve the requested state in stored potentials (ratio=%g). Use a referenced state.",
+                                         fullCircuitID,fields.fieldStorage);
+            if (unresolved>=3)
+                throw ConvergenceFailure("convergence","Circuit %u FIELD_PROBE cannot resolve the requested difference in stored potentials (ratio=%g). Use a referenced state or a direct difference measurement.",
+                                         fullCircuitID,fields.storedError);
         }
         std::cout << "Relative iter " << curretIterN << " state=" << stateError << " balance=" << balanceError << std::endl;
         if(!timeStep) bench_now(curretIterN==1 ? "Initial DC residual" : "iteration");
-    } while(curretIterN<limit && (requestedIterations || stateError>1 || balanceError>1));
+    } while(curretIterN<limit && (requestedIterations || stateError>1 || balanceError>1 || (fieldMode && confirmations<2)));
+    if (fieldMode && confirmations<2 && stateError<=1 && balanceError<=1)
+        throw ConvergenceFailure("convergence","Circuit %u lacks two full field corrections in %u updates",fullCircuitID,curretIterN);
     if(!requestedIterations && !(stateError<=1 && balanceError<=1)) {
         if(stateWorst && stateError>1)
             std::cout<<"Convergence state node="<<stateWorst->nid[3]<<'/'<<stateWorst->nid[2]<<'/'<<stateWorst->nid[1]<<'/'<<stateWorst->nid[0]
                 <<" old="<<stateOld<<" new="<<stateNew<<" absolute="<<stateAbsolute<<" reference="<<stateReference
                 <<" role="<<static_cast<int>(stateWorst->convergenceRole)<<"\n";
         const NodeVariable* worst=nullptr;double worstError=0;
-        for(const auto* node:nodes){const double value=node->relativeBalanceError(relative);if(value>worstError){worst=node;worstError=value;}}
+        for(const auto* node:nodes){const double value=node->relativeBalanceError(balanceRelative);if(value>worstError){worst=node;worstError=value;}}
         if(worst){const auto profile=worst->effectiveConvergenceProfile();
             std::cout<<"Convergence balance node="<<worst->nid[3]<<'/'<<worst->nid[2]<<'/'<<worst->nid[1]<<'/'<<worst->nid[0]
                 <<" residual="<<worst->getDDC()<<" magnitude="<<worst->extension->physicalMagnitude.loadRvt(worst->isConcurrent)

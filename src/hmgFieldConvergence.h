@@ -1,0 +1,131 @@
+#pragma once
+#include "hmgCircuitNode.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <vector>
+
+namespace nsHMG::convergence {
+
+// A field is local to one full circuit. Nodes of different physical
+// dimensions must be placed in different groups. AUX has balance only.
+class FieldCheck {
+    struct Member {
+        const NodeVariable* node;
+        size_t group;
+        double reference;
+    };
+    struct Probe {
+        size_t positive, negative;
+        double absolute;
+    };
+    struct Maximum {
+        double scale = 0, change = 0, storage = 0;
+        size_t count = 0;
+    };
+    std::vector<Member> members;
+    std::vector<Probe> probes;
+    std::vector<Maximum> maxima;
+    static constexpr size_t none = std::numeric_limits<size_t>::max();
+
+    static double ratio(double error, double signal, double relative, double absolute = 0) {
+        const double target = std::max(relative * std::abs(signal), absolute);
+        if (!std::isfinite(error) || !std::isfinite(signal) || !std::isfinite(target))
+            throw hmgExcept("convergence", "Non-finite field correction or target");
+        if (target > 0) return error / target;
+        if (signal == 0 && error == 0) return 0;
+        return std::numeric_limits<double>::infinity();
+    }
+    static double correction(const NodeVariable& node) {
+        // Retain a Newton correction even if adding it is rounded away.
+        const double step = node.getVDC() * NodeVariable::alpha;
+        if (!std::isfinite(step) || !std::isfinite(node.getValueDC()) || !std::isfinite(node.getAcceptedValueDC()))
+            throw hmgExcept("convergence", "Invalid field value or correction");
+        return step;
+    }
+    static double pendingTail(const NodeVariable& node) {
+        const double a = node.getAcceptedValueDC();
+        const double sum = node.getValueDC();
+        const double b = sum - a;
+        return node.fieldTailDC() + ((a - (sum - b)) + (correction(node) - b));
+    }
+public:
+    double fieldError = 0, probeError = 0, storedError = 0, correctionError = 0, fieldStorage = 0;
+    template<class Resolve>
+    void prepare(unsigned circuit, const std::vector<NodeVariable*>& nodes, const Resolve& resolve) {
+        std::map<std::string,size_t> groups{{"DEFAULT",0}};
+        members.reserve(nodes.size());
+        for (auto node : nodes) members.push_back({node,0,optimization::convergenceDefault.reference});
+        const auto index = [&](const optimization::FieldNode& item) {
+            const auto node = resolve(item);
+            return size_t(std::lower_bound(nodes.begin(), nodes.end(), node, std::less<NodeVariable*>{}) - nodes.begin());
+        };
+        std::vector<bool> used(nodes.size());
+        for (const auto& option : optimization::fieldNodes) {
+            if (option.circuitId != circuit) continue;
+            const size_t i = index(option);
+            if (used[i]) throw hmgExcept("convergence", "Repeated field node %s", option.node.c_str());
+            used[i] = true;
+            members[i].reference = option.reference;
+            members[i].group = option.group == "AUX" ? none :
+                groups.emplace(option.group,groups.size()).first->second;
+        }
+        maxima.resize(groups.size());
+        for (const auto& probe : optimization::fieldProbes) {
+            if (probe.positive.circuitId != circuit) continue;
+            const size_t a = index(probe.positive);
+            const size_t b = probe.negative.node == "-" ? none : index(probe.negative);
+            if (a == b || members[a].group == none || (b != none && members[a].group != members[b].group))
+                throw hmgExcept("convergence", "Expected distinct solved potentials of one field in FIELD_PROBE");
+            probes.push_back({a,b,probe.absolute});
+        }
+    }
+
+    double measure(double relative) {
+        std::fill(maxima.begin(), maxima.end(), Maximum{});
+        fieldError = probeError = storedError = correctionError = fieldStorage = 0;
+        bool active = false;
+        for (const auto& member : members) {
+            const auto& node = *member.node;
+            const double step = correction(node);
+            if (member.group == none || node.convergenceRole != NodeVariable::ConvergenceRole::Potential) continue;
+            auto& m = maxima[member.group];
+            active = true;
+            ++m.count;
+            const double signal = node.getValueDC() - member.reference;
+            const double change = node.getValueDC() - node.getAcceptedValueDC();
+            const double remainder = pendingTail(node);
+            m.scale = std::max(m.scale, std::abs(signal + remainder));
+            m.change = std::max({m.change, std::abs(step), std::abs(change)});
+            m.storage = std::max(m.storage, std::abs(remainder));
+        }
+        if (!active) throw hmgExcept("convergence", "No solved physical potential in FIELD mode");
+        for (const auto& m : maxima) if (m.count) {
+            fieldStorage = std::max(fieldStorage, ratio(m.storage, m.scale, relative));
+            correctionError = std::max(correctionError, ratio(m.change, m.scale, relative));
+            fieldError = std::max(fieldError, ratio(m.change + m.storage, m.scale, relative));
+        }
+        for (const auto& probe : probes) {
+            const auto& member = members[probe.positive];
+            const auto& a = *member.node;
+            const auto* b = probe.negative == none ? nullptr : members[probe.negative].node;
+            if (a.convergenceRole != NodeVariable::ConvergenceRole::Potential ||
+                (b && b->convergenceRole != NodeVariable::ConvergenceRole::Potential))
+                throw hmgExcept("convergence", "FIELD_PROBE cannot target an auxiliary current");
+            const double before = a.getAcceptedValueDC() - (b ? b->getAcceptedValueDC() : member.reference);
+            const double after = a.getValueDC() - (b ? b->getValueDC() : member.reference);
+            const double step = correction(a) - (b ? correction(*b) : 0.);
+            // A small difference between two large numbers may be impossible
+            // to resolve even when their individual corrections are tiny.
+            const double remainder = pendingTail(a) - (b ? pendingTail(*b) : 0.);
+            const double signal = after + remainder;
+            const double error = std::max(std::abs(step), std::abs(after - before));
+            storedError = std::max(storedError, ratio(std::abs(remainder), signal, relative, probe.absolute));
+            correctionError = std::max(correctionError, ratio(error, signal, relative, probe.absolute));
+            probeError = std::max(probeError, ratio(error + std::abs(remainder), signal, relative, probe.absolute));
+        }
+        return std::max(fieldError, probeError);
+    }
+};
+}

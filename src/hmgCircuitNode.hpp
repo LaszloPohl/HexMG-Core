@@ -109,6 +109,7 @@ struct NodeVariable {
         cplx valueAC = cplx0;        // voltage/temperature/... of the node
         //***********************************************************************
         // Variables used alternately for DC and AC:
+        rvt fieldTail = rvt0; // Low part of a FIELD iteration's accepted DC value.
         ConcurrentValue physicalMagnitude; // Reset only before physical current stamping.
         ConcurrentValue d;           // defect (current)
         cplx v = cplx0;              // error (voltage)
@@ -159,7 +160,27 @@ struct NodeVariable {
     rvt getStepStartDC()const noexcept { return stepStartDC; }
     rvt getAcceptedValueDC()const noexcept { return valueDC; }
     void setValueAcceptedDC() noexcept { if (!extension) return; valueDC += extension->v.real() * alpha; extension->v = cplx0; } // accept the result of the current iteration with the current alpha
-    void setValueAcceptedNoAlphaDC() noexcept { if (!extension) return; valueDC += extension->v.real(); extension->v = rvt0; } // accept the result of the current iteration with the current alpha
+    void setValueAcceptedNoAlphaDC() noexcept {
+        if (!extension) return;
+        const rvt delta = extension->v.real();
+        if (compensatedIteration) {
+            // Error-free addition of the Newton step followed by a second
+            // addition of its remainder to the low part of the old value.
+            const auto tail = [](rvt x, rvt y, rvt sum) {
+                const rvt b = sum-x;
+                return (x-(sum-b))+(y-b);
+            };
+            const rvt high = valueDC + delta;
+            const rvt low = extension->fieldTail + tail(valueDC,delta,high);
+            valueDC = high + low;
+            extension->fieldTail = tail(high,low,valueDC);
+        } else valueDC += delta;
+        extension->v = rvt0;
+    }
+    inline static bool compensatedIteration = false;
+    rvt fieldTailDC() const noexcept {
+        return extension && !isGnd ? extension->fieldTail : rvt0;
+    }
     void setStepStartFromAcceptedDC() noexcept { stepStartDC = valueDC; }
     void setValueFromStepStartDC()noexcept { valueDC = stepStartDC; } // v is not cleared!
     void setValueFromStepStartAndClearVDC()noexcept { valueDC = stepStartDC; if (extension) extension->v = rvt0; }
