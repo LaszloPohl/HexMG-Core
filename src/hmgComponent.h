@@ -4530,6 +4530,15 @@ public:
     }
     //***********************  DC Multigrid Functions  **********************
     void solveDC(); // d0 += f0 kell!
+    bool hasFixedSweepTopology() const {
+        if (!controllers.empty() || getModel().getN_O_Nodes()) return false;
+        for (const auto& comp : components) {
+            if (!comp->isEnabled) return false;
+            if (const auto* sub = dynamic_cast<const ComponentSubCircuit*>(comp.get()))
+                if (!sub->hasFixedSweepTopology()) return false;
+        }
+        return true;
+    }
     template<class Visitor>
     void visitDCElements(const Visitor& visit) {
         for (auto& comp : components) {

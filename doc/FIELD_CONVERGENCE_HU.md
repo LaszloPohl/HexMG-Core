@@ -56,4 +56,27 @@ Legyen E = Σ Rₑ Iₑ² ennek az árameloszlásnak a teljesítménye. Az egyen
 
 Túl nagy becslésnél a fa feszültségeséseiből javítási irány készül. Az irány mentén a teljes vezetési hálózat adja az energiát minimalizáló lépéshosszt. A következő ciklusok ismét az eredeti egyenleteket ellenőrzik. A naplóban a `bound/limit` a becslés és a cél aránya, a `corrections` a kiegészítő lépések száma. Vezérelt vagy negatív vezetésű áramkörnél ez az energiaminimum nem feltételezhető, ott a ciklus és a helyi mérleg ellenőrzése működik.
 
-A [89 ellenőrzés](../tests/field_multigrid_runtime.py) közt szerepel a gyenge földelés 28 változata, a külön védett kis jel, a hibásan megadott durva szint, a rögzített ciklusszám és a referencia nélküli hálózat.
+A [94 ellenőrzés](../tests/field_multigrid_runtime.py) közt szerepel a gyenge földelés 28 változata, a külön védett kis jel, a hibásan megadott durva szint, a rögzített ciklusszám és a referencia nélküli hálózat.
+
+## A V-ciklus költsége
+
+Az optimalizált solverben, ha a FIELD módot kértük, állandó pozitív vezetéseknél a szint első használatakor összegyűjtjük az egyenletek együtthatóit. Az új V-ciklusban a korrekció forrástagja már más lehet, ezért a jobb oldalt a simító a rácsból veszi át. Az egy sorhoz tartozó ágak eredeti sorrendje megmarad. Az egyidejűleg frissítendő csomópontok mind ugyanabból az állapotból olvasnak. A valódi árammérleget továbbra is a teljes áramkör számítja.
+
+A függvényvezérelt áramforrásoknál változhat az együttható. A két részlépésben csak az éppen frissítendő sorokhoz kellenek parciális deriváltak. Minden ilyen deriváltat az aktuális állapotban értékelünk ki. Ha egy kivezetést több helyre kötöttek, a saját egyenletének főátlóján az összes azonos csomópontú oszlop szerepel. Ha a feladat egyetlen csoportban frissíti a változóit, ez az egyszerűsítés kimarad.
+
+## Választható extrapoláció
+
+A következő két sor ugyanabban a `.OPTIONAL HEXMG_OPT 1` blokkban használható.
+
+```text
+CONVERGENCE FIELD 0 1e-8 1e-25
+MG_EXTRAPOLATION STATELESS
+```
+
+A STATELESS kikötéssel a modell készítője azt vállalja, hogy egy adott iterációban az áramok és vezetőképességek ugyanazon potenciálokból újraszámolhatók. Belső állapotot változtató függvényhez, hiszterézishez, véletlen számokhoz és kapcsolást váltó vezérlőhöz ezt a sort hagyd ki. A program a vezérlőket és változó hálózati szerkezetet érintő egyes eseteket felismeri. Egy felhasználói függvény tisztaságát általánosan nem ellenőrzi.
+
+A legfinomabb szinten a legutóbbi legfeljebb három V-ciklus és az új ciklus eredményéből próbálunk jobb állapotot képezni. Minden ciklus után elmentjük a potenciálokat és az egyenletek maradékát a helyi főátlóval osztva. Kis legkisebb négyzetes feladat adja az előző állapotokhoz tartozó súlyokat. Az összes súly összege egy. Közel azonos irányoknál, túl nagy súlynál és csekély várható javulásnál kimarad a próba.
+
+A jelölt elfogadásához a teljes finom rácson újraszámított skálázott maradék négyzetösszegének és a legrosszabb helyi mérleghibának is csökkennie kell. Egyébként visszaáll a szokásos ciklus eredménye. A FIELD ellenőrzés és a két sikeres ciklus követelménye érvényben marad. A naplóban a `Multigrid mix` sor az elfogadott és a kipróbált állapotok számát adja. A megadott számú ciklus végrehajtása és a közvetlen megoldás ezt a kiegészítést kihagyja.
+
+A lehetőség alapból ki van kapcsolva. A plusz értékelés és a tárolás miatt a futás kevesebb ciklussal is lehet lassabb.

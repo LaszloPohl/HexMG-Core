@@ -81,6 +81,21 @@ def check(exe, root):
     floating = pair(command=command).split('.MODEL HI')[0]+'.MODEL HI'+floating
     run(exe, root, 'floating', options(floating), failure='Unreferenced passive network')
     total += 1
+    # Explicit optional mixing. The two-node odd mode is easy to combine.
+    for j, src in enumerate((pair(command=command), iteration_law(command))):
+        data = options(src).replace('.END OPTIONAL','MG_EXTRAPOLATION STATELESS\n.END OPTIONAL')
+        (a, b), log = run(exe,root,f'mix{j}',data)
+        exact = 1/(2.00001 if not j else 3.)
+        if not (abs(a-exact)<1.e-6 and abs(b+exact)<1.e-6 and 'Multigrid mix:' in log):
+            raise AssertionError((j,a,b,log[-600:]))
+        total += 1
+    for j, (hint, reason) in enumerate((
+        ('MG_EXTRAPOLATION STATELESS','requires CONVERGENCE FIELD'),
+        ('MG_EXTRAPOLATION STATELESS\nMG_EXTRAPOLATION STATELESS','invalid or repeated option'),
+        ('MG_EXTRAPOLATION ALWAYS','invalid or repeated option'))):
+        data = options(pair()).replace('CONVERGENCE FIELD 0.0 1e-08 1e-25\nFIELD_PROBE FINE N0 N1 0',hint)
+        run(exe,root,f'badmix{j}',data,failure=reason)
+        total += 1
     # A finite iteration request must not be reported as convergence.
     _, log = run(exe, root,'fixed',options(pair(command=command+' ITERS=3')))
     if 'cycles=3 ' not in log or 'fixed count, not converged' not in log:

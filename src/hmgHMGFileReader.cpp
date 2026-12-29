@@ -1045,6 +1045,8 @@ void HmgFileReader::ReadFile(const std::string& fileNameWithPath) {
         throw hmgExcept("convergence", "CONVERGENCE_NODE requires CONVERGENCE RELATIVE");
     if (!optimization::fieldConvergence && (!optimization::fieldNodes.empty() || !optimization::fieldProbes.empty()))
         throw hmgExcept("convergence", "FIELD_NODE and FIELD_PROBE require CONVERGENCE FIELD");
+    if (optimization::mgExtrapolate && !optimization::fieldConvergence)
+        throw hmgExcept("convergence", "MG_EXTRAPOLATION requires CONVERGENCE FIELD");
     const auto resolveConvergenceNode = [](auto& option) {
         auto& names=HMGFileListItem::globalNames;
         const auto circuit=names.fullCircuitNames.find(option.circuit);

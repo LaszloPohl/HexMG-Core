@@ -40,6 +40,7 @@ inline bool relativeConvergence = false;
 // FIELD is opt-in. The residual limits are independent of the requested
 // potential accuracy. A separate set of groups is built for each circuit.
 inline bool fieldConvergence = false;
+inline bool mgExtrapolate = false;
 inline double fieldBalanceRelative = 1.e-8;
 struct FieldNode {
     std::string circuit, node, group;
@@ -122,6 +123,7 @@ inline bool knownHeader(const std::string& header, const std::string& file, unsi
 }
 inline void parse(const std::vector<std::string>& lines, const std::string& file, unsigned openingLine) {
     unsigned nextMax = maxIterations; bool seenMax = maxIterationsSeen;
+    bool nextExtrapolate = mgExtrapolate;
     bool nextRelative = relativeConvergence, nextField = fieldConvergence;
     double nextBalance = fieldBalanceRelative;
     auto nextFieldNodes = fieldNodes;
@@ -170,6 +172,9 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
             if (seenThreads) fail();
             seenThreads = true;
             std::cout << "HEXMG_OPT: numerical execution is serial\n";
+        } else if (t.size()==2 && t[0]=="MG_EXTRAPOLATION" && t[1]=="STATELESS") {
+            if (nextExtrapolate) fail();
+            nextExtrapolate = true;
         } else if (t.size() == 2 && t[0] == "MAX_ITERATIONS") {
             if (seenMax) fail();
             const auto parsed = std::from_chars(t[1].data(), t[1].data() + t[1].size(), nextMax);
@@ -311,6 +316,7 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
             nextGuards.push_back(std::move(rule));
         } else fail();
     }
+    mgExtrapolate=nextExtrapolate;
     fieldConvergence=nextField; fieldBalanceRelative=nextBalance;
     fieldNodes=std::move(nextFieldNodes); fieldProbes=std::move(nextProbes);
     relativeConvergence=nextRelative; convergenceDefault=nextProfile; convergenceNodes=std::move(nextNodes);

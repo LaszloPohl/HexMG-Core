@@ -14,6 +14,8 @@
 #include "hmgMultigrid.hpp"
 #include "hmgFieldConvergence.h"
 #include "hmgPassiveCorrection.h"
+#include "hmgMultigridSweep.h"
+#include "hmgMultigridMix.h"
 //***********************************************************************
 
 
@@ -3230,6 +3232,16 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
     curretIterN = 0;
     gc.fullCircuitInstances[levels[0].indexCoarseFullCircuit].component->deleteF(true);
     gc.fullCircuitInstances[levels[0].indexCoarseFullCircuit].component->solveDC();
+    // The local magnitudes are used only for the final physical balance
+    // of a V-cycle and are cleared there. Skip this extra work on coarse
+    // equations and at intermediate iterates. Restore on exceptional exit.
+    struct BalanceScope {
+        const bool saved = optimization::relativeConvergence;
+        BalanceScope() { optimization::relativeConvergence = false; }
+        ~BalanceScope() { optimization::relativeConvergence = saved; }
+    } balanceScope;
+    const bool reuse = optimization::fieldConvergence && !requestedCycles;
+    std::vector<MultigridSweep> sweeps(reuse ? levels.size() : 0);
     for (uns iDestLevel = 0; iDestLevel < levels.size(); iDestLevel++) {
         const FineCoarseConnectionDescription& destLevel = levels[iDestLevel];
 
@@ -3248,6 +3260,10 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
         const bool fieldMode = finest && optimization::fieldConvergence && !requestedCycles;
         convergence::FieldCheck fields;
         convergence::PassiveCorrection passive;
+        MultigridMix mix;
+        const bool combine = fieldMode && optimization::mgExtrapolate;
+        if (combine && !destGrid.hasFixedSweepTopology())
+            throw hmgExcept("MG_EXTRAPOLATION", "Expected a stateless grid with constant topology");
         double passiveRatio = -1.;
         uns corrections = 0;
         uns confirmations = 0;
@@ -3330,7 +3346,8 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
 
                 // relax
 
-                hGrid.relaxDC(nPreSmoothings, damping);
+                if (reuse) sweeps[iDown].relax(hGrid,nPreSmoothings,damping);
+                else hGrid.relaxDC(nPreSmoothings, damping);
                 //hGrid.printNodesDC();
                 //HGrid.printNodesDC();
 
@@ -3375,26 +3392,40 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
                 // relax
 
                 // The last undamped sweep also solves uncoupled diagonal rows exactly.
-                hGrid.relaxDC(iUp == iDestLevel ? post : nPostSmoothings, damping, true);
+                const auto count = iUp == iDestLevel ? post : nPostSmoothings;
+                if (reuse) sweeps[iUp].relax(hGrid,count,damping,true);
+                else hGrid.relaxDC(count,damping,true);
             }
 
             if (!finest) continue;
             // Re-evaluate the physical equations, without a coarse-grid RHS.
-            destGrid.calculateValueDC();
-            if (fieldMode && SimControl::nNonlinComponents) {
-                destGrid.deleteYii(true);
-                destGrid.calculateYiiDC();
-            }
-            destGrid.deleteD(true);
-            for (NodeVariable* node : nodes)
-                node->clearPhysicalMagnitude();
-            {
-                const bool saved = optimization::relativeConvergence;
-                optimization::relativeConvergence = true;
-                destGrid.calculateCurrent(true);
-                optimization::relativeConvergence = saved;
-            }
-            CircuitStorage::RequireValidFunctionState(destLevel.indexFineFullCircuit);
+            const auto evaluate = [&](bool trial) {
+                destGrid.calculateValueDC();
+                if (fieldMode && SimControl::nNonlinComponents) {
+                    destGrid.deleteYii(true);
+                    destGrid.calculateYiiDC();
+                }
+                destGrid.deleteD(true);
+                for (NodeVariable* node : nodes)
+                    node->clearPhysicalMagnitude();
+                {
+                    const bool saved = optimization::relativeConvergence;
+                    optimization::relativeConvergence = true;
+                    destGrid.calculateCurrent(true);
+                    optimization::relativeConvergence = saved;
+                }
+                if (trial && (function_guard::failure.reason || function_guard::rangeFailure.rule)) {
+                    // There was no pending error before this trial. Discard
+                    // its diagnostics and re-evaluate the saved state.
+                    function_guard::failure = {};
+                    function_guard::rangeFailure = {};
+                    return false;
+                }
+                CircuitStorage::RequireValidFunctionState(destLevel.indexFineFullCircuit);
+                return true;
+            };
+            evaluate(false);
+            if (combine) mix.propose(nodes,evaluate);
             rvt maxChange = rvt0;
             rvt maxBalance = rvt0;
             uns worst = 0;
@@ -3470,6 +3501,7 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             }
             if (iV + 1 == limit || (!requestedCycles && converged)) {
                 if (fieldMode) {
+                    if (combine) mix.report();
                     if (passiveRatio >= 0)
                         std::printf("Multigrid passive: bound/limit=%.9g corrections=%u\n", passiveRatio, corrections);
                     std::printf("Multigrid FIELD: cycle=%u state/limit=%.9g probe/limit=%.9g balance/limit=%.9g confirmations=%u\n",
