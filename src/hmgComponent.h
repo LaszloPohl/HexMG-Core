@@ -66,6 +66,7 @@ public:
     inline static NodeVariable iter;            // which iteration we are at in the current step
     inline static NodeVariable stepError;       // relative error of the current iteration compared to the previous
     inline static std::atomic<uns> nNonlinComponents = 0; // actual number of nonlinear components in the network; if 0 => no more than 1 DC / timestep iteration needed
+    inline static bool reuseACReduction = false; // Corrections of one frequency at one operating point.
     inline static bool preparingSmallSignal = false; // Do not overwrite capacitor DC current/history.
     inline static bool lagDissipationJacobian = false;
     inline static bool deferInitialPower = false;
@@ -494,7 +495,7 @@ public:
             N1->addPhysicalCurrentDC(I);
         }
         else {
-            IAC = componentValue.getValueDC() * (N0->getValueAC() - N1->getValueAC()); // componentValue.getValueDC() !
+            IAC = componentValue.getValueDC() * (N0->differenceAC(*N1)); // componentValue.getValueDC() !
             N0->incDAC(-IAC);
             N1->incDAC(IAC);
         }
@@ -558,11 +559,11 @@ public:
             N[2]->addPhysicalEquationDC(IMD, std::abs(I)+std::abs(N[2]->getValueDC()), N[0], NodeVariable::ConvergenceRole::FlowMonitor);
         }
         else {
-            IAC = componentValue.getValueDC() * (N[0]->getValueAC() - N[1]->getValueAC()); // componentValue.getValueDC() !
+            IAC = componentValue.getValueDC() * (N[0]->differenceAC(*N[1])); // componentValue.getValueDC() !
             N[0]->incDAC(-IAC);
             N[1]->incDAC(IAC);
             IMC = IAC - N[2]->getValueAC() * 1.0; // RM = 1 Ohm
-            N[2]->incDAC(IMC);
+            N[2]->addEquationAC(IMC, IAC, N[2]->getValueAC());
         }
     }
     //************************** DC functions *******************************
@@ -718,7 +719,7 @@ public:
             //printf("%g %g %g %g\n", N[0]->getValueDC(), N[1]->getValueDC(), N[2]->getValueDC(), N[3]->getValueDC());
         }
         else {
-            cplx V = N[0]->getValueAC() - N[1]->getValueAC();
+            cplx V = N[0]->differenceAC(*N[1]);
             IAC = componentValue.getValueDC() * V; // componentValue.getValueDC() !
 
             crvt voltageDC = N[0]->getValueDC() - N[1]->getValueDC();
@@ -1011,7 +1012,7 @@ public:
             N[4]->addPhysicalCurrentDC(P2);
         }
         else {
-            cplx V = N[0]->getValueAC() - N[1]->getValueAC();
+            cplx V = N[0]->differenceAC(*N[1]);
             IAC = componentValue.getValueDC() * V; // componentValue.getValueDC() !
 
             // First-order change of G*V^2 about the DC operating point.
@@ -1023,7 +1024,7 @@ public:
             N[1]->incDAC(IAC);
 
             IMC = IAC - N[2]->getValueAC() * 1.0; // RM = 1 Ohm
-            N[2]->incDAC(IMC);
+            N[2]->addEquationAC(IMC, IAC, N[2]->getValueAC());
 
             N[3]->incDAC(P1);
             N[4]->incDAC(P2);
@@ -1178,7 +1179,7 @@ public:
             N1->addPhysicalCurrentDC(I);
         }
         else {
-            IAC = componentValue.getValueDC() * SimControl::getComplexFrequency() * (N0->getValueAC() - N1->getValueAC()); // componentValue.getValueDC() !
+            IAC = componentValue.getValueDC() * SimControl::getComplexFrequency() * (N0->differenceAC(*N1)); // componentValue.getValueDC() !
             N0->incDAC(-IAC);
             N1->incDAC(IAC);
         }
@@ -1453,7 +1454,13 @@ public:
             crvt Phi = param[3].get();
             IAC = { A * cos(Phi), A * sin(Phi) };
             // The branch law is G * (E + V1 - V0), also for AC residuals.
-            IAC += G * (N1->getValueAC() - N0->getValueAC());
+            if (NodeVariable::compensateAC) {
+                const cplx e = param[2].get()*cplx{cos(Phi),sin(Phi)};
+                const cplx x = N1->getValueAC(), y = -N0->getValueAC();
+                const cplx v = x+y, sum = e+v;
+                const cplx low = NodeVariable::sumTailAC(x,y,v)+NodeVariable::sumTailAC(e,v,sum);
+                IAC = G*(sum+(low+(N1->fieldTailAC()-N0->fieldTailAC())));
+            } else IAC += G * (N1->getValueAC() - N0->getValueAC());
             N0->incDAC(IAC);
             N1->incDAC(-IAC);
         }
@@ -1578,7 +1585,7 @@ public:
         else {
             crvt A = param[2].get();
             crvt Phi = param[3].get();
-            IAC = cplx{ A * cos(Phi), A * sin(Phi) }  * (N[2]->getValueAC() - N[3]->getValueAC());
+            IAC = cplx{ A * cos(Phi), A * sin(Phi) }  * (N[2]->differenceAC(*N[3]));
             N[0]->incDAC(IAC);
             N[1]->incDAC(-IAC);
         }
@@ -1799,8 +1806,8 @@ public:
             N[3]->addPhysicalCurrentDC(-IDC2);
         }
         else {
-            IAC1 = -param[0].get() * (N[2]->getValueAC() - N[3]->getValueAC());
-            IAC2 = param[1].get() * (N[0]->getValueAC() - N[1]->getValueAC());
+            IAC1 = -param[0].get() * (N[2]->differenceAC(*N[3]));
+            IAC2 = param[1].get() * (N[0]->differenceAC(*N[1]));
             N[0]->incDAC(IAC1);
             N[1]->incDAC(-IAC1);
             N[2]->incDAC(IAC2);
@@ -1942,7 +1949,7 @@ public:
             N[2]->addPhysicalEquationDC(JB, std::abs(IB) + std::abs(V), N[0], NodeVariable::ConvergenceRole::FlowConstraint, true);
         }
         else {
-            ccplx IB = N[1]->getValueAC() - N[0]->getValueAC(); // S2 = -1
+            ccplx IB = N[1]->differenceAC(*N[0]); // S2 = -1
             crvt A = -param[2].get();
             crvt Phi = param[3].get();
             ccplx V = cplx{ A * cos(Phi), A * sin(Phi) };
@@ -1951,7 +1958,7 @@ public:
             N[0]->incDAC(-UB); // S1 = -1 => I1 = -1 * UB
             N[1]->incDAC(UB);
             ccplx JB = -IB + V;// - G * UB
-            N[2]->setDAC(JB);
+            N[2]->addEquationAC(JB, IB, V, true);
         }
     }
     //***********************************************************************
@@ -2193,7 +2200,7 @@ public:
             N[2]->addPhysicalEquationDC(RJB, std::abs(IB) + std::abs(V), N[0], NodeVariable::ConvergenceRole::FlowConstraint);
         }
         else {
-            ccplx IB = N[1]->getValueAC() - N[0]->getValueAC(); // S2 = -1
+            ccplx IB = N[1]->differenceAC(*N[0]); // S2 = -1
             crvt A = param[2].get();
             crvt Phi = param[3].get();
             ccplx V = cplx{ A * cos(Phi), A * sin(Phi) };
@@ -2202,7 +2209,7 @@ public:
             N[0]->incDAC(-UB); // S1 = -1 => I1 = -1 * UB
             N[1]->incDAC(UB);
             CJB = IB + V;// - G * UB
-            N[2]->incDAC(CJB);
+            N[2]->addEquationAC(CJB, IB, V);
         }
     }
     //***********************************************************************
@@ -2357,12 +2364,12 @@ public:
             N[2]->addPhysicalEquationDC(JB, std::abs(IB), N[0], NodeVariable::ConvergenceRole::FlowConstraint, true);
         }
         else {
-            ccplx IB = N[1]->getValueAC() - N[0]->getValueAC(); // S2 = -1
+            ccplx IB = N[1]->differenceAC(*N[0]); // S2 = -1
             ccplx UB = N[2]->getValueAC();
             N[0]->incDAC(-UB); // S1 = -1 => I1 = -1 * UB
             N[1]->incDAC(UB);
             ccplx JB = -IB;// - G * UB
-            N[2]->setDAC(JB);
+            N[2]->addEquationAC(JB, N[0]->getValueAC(), N[1]->getValueAC(), true);
         }
     }
     //***********************************************************************
@@ -2585,13 +2592,13 @@ public:
             N[2]->addPhysicalEquationDC(RJB, std::abs(IB), N[0], NodeVariable::ConvergenceRole::FlowConstraint);
         }
         else {
-            ccplx IB = N[1]->getValueAC() - N[0]->getValueAC(); // S2 = -1
+            ccplx IB = N[1]->differenceAC(*N[0]); // S2 = -1
             [[maybe_unused]] crvt G = 1.0 / param.get();
             ccplx UB = N[2]->getValueAC();
             N[0]->incDAC(-UB); // S1 = -1 => I1 = -1 * UB
             N[1]->incDAC(UB);
             CJB = IB; // - G * UB
-            N[2]->incDAC(CJB);
+            N[2]->addEquationAC(CJB, N[0]->getValueAC(), N[1]->getValueAC());
         }
     }
     //***********************************************************************
@@ -2964,7 +2971,7 @@ public:
             // d(V*I) = Vdc*dI + Idc*dV; no DC source or amplitude-squared term.
 
             crvt voltageDC = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
-            ccplx voltageAC = externalNodes[0]->getValueAC() - externalNodes[1]->getValueAC();
+            ccplx voltageAC = externalNodes[0]->differenceAC(*externalNodes[1]);
             PAC = -voltageDC * IAC + componentCurrent.getValueDC() * voltageAC;
             ccplx first = PAC * pars[0].get();
             externalNodes[2]->incDAC(first);
@@ -3203,7 +3210,7 @@ public:
             externalNodes[0]->incDAC(IAC);
             externalNodes[1]->incDAC(-IAC);
             IMC = -IAC - externalNodes[2]->getValueAC();
-            externalNodes[2]->incDAC(IMC);
+            externalNodes[2]->addEquationAC(IMC, IAC, externalNodes[2]->getValueAC());
         }
     }
     //***********************************************************************
@@ -3438,11 +3445,11 @@ public:
             externalNodes[0]->incDAC(IAC);
             externalNodes[1]->incDAC(-IAC);
             IMC = -IAC - externalNodes[2]->getValueAC();
-            externalNodes[2]->incDAC(IMC);
+            externalNodes[2]->addEquationAC(IMC, IAC, externalNodes[2]->getValueAC());
             // d(V*I) = Vdc*dI + Idc*dV; no DC source or amplitude-squared term.
 
             crvt voltageDC = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
-            ccplx voltageAC = externalNodes[0]->getValueAC() - externalNodes[1]->getValueAC();
+            ccplx voltageAC = externalNodes[0]->differenceAC(*externalNodes[1]);
             PAC = -voltageDC * IAC + componentCurrent.getValueDC() * voltageAC;
             ccplx first = PAC * pars[0].get();
             externalNodes[3]->incDAC(first);
@@ -5234,6 +5241,7 @@ private:
     }
 
     //***********************************************************************
+    void checkFieldImage(const Probe& probe, const SimulationToSaveData& data) const;
     void getProbeValuesDC(const Probe& probe, std::vector<rvt>& saveValuesDC) const {
     //***********************************************************************
         switch (probe.probeType) {
@@ -5370,7 +5378,8 @@ private:
     //***********************************************************************
     void save(bool isSFIM, bool isHXIM, bool isRaw, bool isAppend, uns maxResultsPerRow, const char* fileName, const std::vector<uns>& probeIndex) {
     //***********************************************************************
-        SimulationToSaveData* src = new SimulationToSaveData;
+        auto pending = std::make_unique<SimulationToSaveData>();
+        auto* src = pending.get();
         src->isSFIM = isSFIM;
         src->isHXIM = isHXIM;
         src->isRaw = isRaw;
@@ -5418,7 +5427,9 @@ private:
             default:
                 throw hmgExcept("CircuitStorage::save", "unknown analysis Type: %u", (uns)src->analysisType);
         }
-        saver.addSimulationToSaveData(src);
+        if (isHXIM && optimization::fieldConvergence && !(src->hflags & hftDouble))
+            checkFieldImage(*probes[probeIndex.front()], *src);
+        saver.addSimulationToSaveData(pending.release());
     }
 
     //***********************************************************************

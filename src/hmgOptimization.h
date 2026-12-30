@@ -340,6 +340,6 @@ inline void report() {
         << "; adaptive accepted/rejected/forced=" << adaptiveAcceptedSteps << "/" << adaptiveRejectedSteps << "/" << adaptiveForcedSteps
         << "; limited Newton updates=" << limitedNewtonSteps
         << "; SUNRED DC " << (sunredPrecision==Precision::Extended?"EXTENDED":"DOUBLE")
-        << "; AC unchanged\n";
+        << (fieldConvergence ? "; AC FIELD\n" : "; AC unchanged\n");
 }
 }

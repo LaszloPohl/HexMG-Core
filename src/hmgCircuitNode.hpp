@@ -256,13 +256,53 @@ struct NodeVariable {
     cplx getDNonConcurrentAC()const noexcept { return extension->d.loadNonConcurrentCplx(); }
     cplx getVAC()const noexcept { return extension->v; }
     cplx getYiiAC()const noexcept { return extension->yii.loadCplx(isConcurrent); }
-    void incDAC(ccplx& d_)noexcept { if (!isGnd) extension->d.fetch_add(d_, isConcurrent); }
+    // Only the physical AC evaluation collects magnitudes. Reduced
+    // equations used in forward/back substitution are not physical branches.
+    inline static bool collectBalanceAC = false;
+    inline static bool compensateAC = false;
+    void incDAC(ccplx& d_)noexcept {
+        if (isGnd) return;
+        extension->d.fetch_add(d_, isConcurrent);
+        if (collectBalanceAC) extension->physicalMagnitude.fetch_add(std::abs(d_), isConcurrent);
+    }
+    void addEquationAC(ccplx& residual, ccplx& first, ccplx& second, bool replace = false) noexcept {
+        if (isGnd) return;
+        if (replace) extension->d.store(residual,isConcurrent);
+        else extension->d.fetch_add(residual,isConcurrent);
+        if (collectBalanceAC) {
+            const double scale = std::abs(first) + std::abs(second);
+            if (replace) extension->physicalMagnitude.store(scale,isConcurrent);
+            else extension->physicalMagnitude.fetch_add(scale,isConcurrent);
+        }
+    }
+    // A direct AC solve borrows the unused multigrid right hand side.
+    // The calling scope preserves its previous contents.
+    cplx fieldTailAC() const noexcept {
+        return compensateAC && !isGnd && extension ? extension->f : cplx0;
+    }
+    static cplx sumTailAC(ccplx& x, ccplx& y, ccplx& sum) noexcept {
+        const cplx b = sum-x;
+        return (x-(sum-b))+(y-b);
+    }
+    cplx differenceAC(const NodeVariable& other) const noexcept {
+        const cplx diff = getValueAC() - other.getValueAC();
+        return compensateAC ? diff + (fieldTailAC() - other.fieldTailAC()) : diff;
+    }
     void incYiiAC(ccplx& y)noexcept { if (!isGnd) extension->yii.fetch_add(y, isConcurrent); }
     void resetAC() noexcept { reset(); }
     void setValue0AC(ccplx& val)noexcept { extension->valueAC = val; }
     void incValue0AC(ccplx& val)noexcept { extension->valueAC += val; }
     cplx getValue0AC()const noexcept { return extension->valueAC; }
-    void setValueAcceptedAC()noexcept { if (!extension) return; extension->valueAC += extension->v; extension->v = cplx0; }
+    void setValueAcceptedAC()noexcept {
+        if (!extension) return;
+        if (compensateAC && !isGnd) {
+            const cplx high = extension->valueAC + extension->v;
+            const cplx low = extension->f + sumTailAC(extension->valueAC,extension->v,high);
+            extension->valueAC = high + low;
+            extension->f = sumTailAC(high,low,extension->valueAC);
+        } else extension->valueAC += extension->v;
+        extension->v = cplx0;
+    }
     void setDAC(const cplx& d_)noexcept { if (!isGnd) extension->d.store(d_, isConcurrent); }
     void setFAC(const cplx& f_)noexcept { extension->f = f_; }
     void setDNonConcurrentAC(const cplx& d_)noexcept { extension->d.storeToNonConcurrent(d_); }

@@ -118,6 +118,7 @@ public:
     // owner is Component_Function_Controlled_I_with_const_G or Controller
     // return: true if the caller function must be exit (ifr instruction), false: every other cases
     //***********************************************************************
+    inline static bool refineDerivativeAC = false;
     rvt devive(cuns* index, crvt* cworkField, [[maybe_unused]] ComponentAndControllerBase* owner, cuns variableIndex, [[maybe_unused]] const LineDescription& line,
         [[maybe_unused]] ComponentAndControllerBase** pComponentParams,
         cuns* moreIndices = nullptr, uns nMore = 0)const noexcept {
@@ -162,7 +163,35 @@ public:
             workField[index[moreIndices[i]]] = var + dx;
         function_guard::DerivativeScope derivativeScope;
         evaluate(index, workField, owner, line, pComponentParams);
-        crvt ret1 = (workField[index[0]] - value) / dx;
+        rvt ret1 = (workField[index[0]] - value) / dx;
+        if (refineDerivativeAC && std::isfinite(ret1)) {
+            // Keep the right-hand convention, also at a corner. A larger
+            // forward difference reduces cancellation. Extrapolate only
+            // while successive slopes are consistent with a smooth branch.
+            rvt h = (var + dx) - var;
+            if (h > 0) ret1 = (workField[index[0]] - value) / h;
+            rvt slope = ret1;
+            const rvt eps = 16 * std::numeric_limits<rvt>::epsilon();
+            for (rvt factor : {16.,256.,4096.}) {
+                const rvt sample = var + factor * dx;
+                const rvt step = sample - var;
+                if (!std::isfinite(sample) || !(step > h && h > 0) ||
+                    (var < 0 && sample >= 0)) break;
+                workField[index[variableIndex]] = sample;
+                for (uns i = 0; i < nMore; ++i) workField[index[moreIndices[i]]] = sample;
+                workField[index[0]] = value;
+                evaluate(index,workField,owner,line,pComponentParams);
+                const rvt other = (workField[index[0]]-value)/step;
+                const rvt roundoff = eps*(std::abs(value)+std::abs(workField[index[0]]))/h;
+                if (!std::isfinite(other) || std::abs(other-slope) >
+                    roundoff + 1.e-3*std::max(std::abs(slope),std::abs(other))) break;
+                const rvt candidate = slope + (slope-other)*(h/(step-h));
+                if (!std::isfinite(candidate)) break;
+                ret1 = candidate;
+                slope = other;
+                h = step;
+            }
+        }
         //workField[index[0]] = value;
         //workField[index[variableIndex]] = var;
         //workField[index[variableIndex]] -= dx;

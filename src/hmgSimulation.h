@@ -45,6 +45,7 @@ class Simulation {
 public:
     //***********************************************************************
     Simulation() = default;
+    rvt requestedError() const noexcept { return err; }
     void run(const RunData& runData);
     //***********************************************************************
 

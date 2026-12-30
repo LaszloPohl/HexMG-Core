@@ -653,6 +653,16 @@ void SunredTreeNode::forwsubsAC(ComponentSubCircuit* pSrc) {
     //***********************************************************************
     if (srcComponent != nullptr) { // leaf
     //***********************************************************************
+        if (SimControl::reuseACReduction && isInitializedAC) {
+            // Identical AC Jacobian. Only the residual has changed.
+            ac->JRED.zero();
+            for (uns x = 0; x < Csiz; ++x) {
+                const uns row = Asiz == Csiz ? x : BNodeIndex[x];
+                ac->JRED[row] += srcComponent->getJreducedAC(CNodeIndex[x].componentTerminalIndex);
+            }
+            isChangedAC = false;
+            return;
+        }
         bool isChanged = !isInitializedAC;
         if (Asiz == Csiz) { // only single nodes
             for (uns y = 0; y < Csiz; y++)

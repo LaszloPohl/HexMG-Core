@@ -19,7 +19,7 @@ def solve(a,b):
     return [row[-1] for row in a]
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--solver',type=Path,required=True);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--kinds',default='FCI,FCIM,FCID,FCIMD,GD,GMD');args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--solver',type=Path,required=True);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--kinds',default='FCI,FCIM,FCID,FCIMD,GD,GMD');ap.add_argument('--field',action='store_true');args=ap.parse_args()
     exe=args.solver.resolve(strict=True);root=args.output.resolve();root.mkdir(parents=True,exist_ok=False);cases=[]
     law=['.FUNCTION LAW P=4 V=3','_SUB V0 P0 P1','_MULC V1 P2 .01','_MULC V2 P3 .02','_ADD V1 V1 V2','_ADDC V1 V1 2','_MUL V1 V1 V0','_POWC V2 V0 3','_MULC V2 V2 .3','_ADD RET V1 V2','_NEG RET RET','.END FUNCTION LAW']
     share=.3;h1=2;h2=3
@@ -36,6 +36,9 @@ def main():
         components=[component,'IS I N0 GND B0 B0 B1 B2','C0 C N0 GND .02','H1 G N3 R1 2','H2 G N4 R1 3','C1 C N3 GND .05','C2 C N4 GND .08','IT I N3 GND 0 0 B3 -.6','UNUSED G N1 GND 1']
         if not monitor:components+=['UNUSEDM G N2 GND 1']
         lines=['HEXMG 1.0','.RAILS=2 R0=0 R1=25',*law]
+        if args.field:
+            lines[1:1]=['.OPTIONAL HEXMG_OPT 1','CONVERGENCE FIELD 0 1e-8 1e-25',
+                        'FIELD_NODE C N3 THERMAL 25','FIELD_NODE C N4 THERMAL 25','.END OPTIONAL']
         if tree:
             lines+=['.SUNREDTREE T']
             for i in range(1,len(components)):lines+=[f'RED {i} 0 {i-1} 0 0 {i}']

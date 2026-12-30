@@ -16,6 +16,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--solver', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--field',action='store_true')
     args = p.parse_args()
     exe = args.solver.resolve(strict=True)
     root = args.output.resolve()
@@ -24,6 +25,8 @@ def main():
 
     def run(name, lines, expected, absolute=2e-9):
         folder = root/name
+        if args.field:
+            lines = lines[:1]+['.OPTIONAL HEXMG_OPT 1','CONVERGENCE FIELD 0 1e-8 1e-25','.END OPTIONAL']+lines[1:]
         folder.mkdir()
         (folder/'input.hmg').write_text('\n'.join(lines+['.END'])+'\n', encoding='ascii')
         proc = subprocess.run([str(exe), 'input.hmg'], cwd=folder,

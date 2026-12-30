@@ -1,6 +1,6 @@
 # A teljes mező és a kiemelt mérések pontossága
 
-Az optimalizált solverben a FIELD a közvetlen és a multigrid DC-megoldás, valamint az időlépések opcionális leállási feltétele. A régebbi és a RELATIVE mód működése megmarad. A közvetlen futásnál az ERR adja a mező relatív pontossági célját. Megadott iterációszám esetén nincs ilyen igazolás. Az AC-eljáráshoz külön hibavizsgálat szükséges.
+Az optimalizált solverben a FIELD a közvetlen és a multigrid DC-megoldás, a kisjelű AC-számítás és az időlépések opcionális leállási feltétele. A régebbi és a RELATIVE mód működése megmarad. A közvetlen futásnál az ERR adja a mező relatív pontossági célját. Megadott iterációszám esetén nincs ilyen igazolás.
 
 ## Példa két melegedéssel
 
@@ -80,3 +80,19 @@ A legfinomabb szinten a legutóbbi legfeljebb három V-ciklus és az új ciklus 
 A jelölt elfogadásához a teljes finom rácson újraszámított skálázott maradék négyzetösszegének és a legrosszabb helyi mérleghibának is csökkennie kell. Egyébként visszaáll a szokásos ciklus eredménye. A FIELD ellenőrzés és a két sikeres ciklus követelménye érvényben marad. A naplóban a `Multigrid mix` sor az elfogadott és a kipróbált állapotok számát adja. A megadott számú ciklus végrehajtása és a közvetlen megoldás ezt a kiegészítést kihagyja.
 
 A lehetőség alapból ki van kapcsolva. A plusz értékelés és a tárolás miatt a futás kevesebb ciklussal is lehet lassabb.
+
+## Kisjelű váltakozó gerjesztés
+
+A munkapontot a DC-számítás határozza meg. Egy 25 °C körüli, 0,1 K amplitúdójú lengésnél a 0,0001-es relatív cél a 0,1 K amplitúdóból indul ki. Az AC-érték már eleve a változás komplex amplitúdója. Ezért a program itt nem vonja le a 25 °C-ot. Mezőnként a legnagyobb abszolút amplitúdó az alap, egy külön védett kétpontos mérésnél a két komplex érték különbségének nagysága. Az ellenőrzés a fázishibára is érzékeny.
+
+Minden frekvencia nulláról indul. A solver megoldja a komplex egyenleteket, visszahelyettesíti a kapott értékeket, majd a maradékokra kiszámítja a következő javítást. Két egymást követő javításnak kell a határon belül maradnia, és a fizikai egyenletek mérlegének is mindkétszer teljesülnie kell. Egy frekvencián belül a változatlan együtthatómátrix redukcióját újra felhasználja. Frekvenciaváltáskor az elemek admittanciáját ismét megvizsgálja. A megengedett próbák száma alapból 12, külön beállításnál a MAX_ITERATIONS érvényes.
+
+A numerikus kisjelű meredekség továbbra is jobboldali. A solver több lépésközt próbál ki a kivonás kerekítési hibájának csökkentésére. Csak egymáshoz közeli meredekségekből extrapolál. A maradék az így előállított linearizált egyenletre vonatkozik. A határ nem igazolja a munkapont fizikai helyességét vagy a derivált pontosságát töréspontban.
+
+## Mi marad meg a fájlban?
+
+A megoldás pontossága és az eredmény tárolási pontossága különbözhet. FIELD módban a solver a FLOAT formátumú HXIM írásakor ellenőrzi a kerekítés hatását. Ha a veszteség önmagában nagyobb a megengedettnél, figyelmeztetést ír a naplóba. Kétpontos mérésnél ehhez mindkét csomópontnak szerepelnie kell a mentésben. A kért formátum és az eredmény alakja változatlan marad.
+
+Például 25,0001 °C és 25 °C különbsége 0,0001 K. Ha kifejezetten erre kérünk 0,0001 relatív pontosságot, a megengedett eltérés 0,01 µK. A 25,0001 °C FLOAT-ra kerekítése közben körülbelül 0,818 µK vész el. Ilyenkor DOUBLE mentés vagy a különbség közvetlen tárolása célszerű. Az iterációk szaporítása a már kerekített adatot nem javítja.
+
+A [célpróba](../tests/field_ac_runtime.py) önálló komplex RC-megoldást, ismételt frekvenciát, nagyon kis jelet, nagy vezetést, védett különbséget és mindkét fájlformátumot ellenőriz. Az [AC](../tests/ac_runtime.py) és a [nemlineáris AC](../tests/nonlinear_ac_runtime.py) teszt a --field kapcsolóval ugyanezt a pontossági módot használja.

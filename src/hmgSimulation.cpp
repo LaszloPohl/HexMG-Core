@@ -523,17 +523,95 @@ void Simulation::runAC() {
         component->buildForAC();
         circuitsBuiltForAC.insert(fullCircuitID);
     }
-    gc.fullCircuitInstances[fullCircuitID].component->deleteD(false);
-    gc.fullCircuitInstances[fullCircuitID].component->calculateCurrent(false);
-    CircuitStorage::RequireValidFunctionState(fullCircuitID);
-    gc.fullCircuitInstances[fullCircuitID].component->forwsubs(false);
-    CircuitStorage::RequireValidFunctionState(fullCircuitID);
-    gc.fullCircuitInstances[fullCircuitID].component->backsubs(false);
-    CircuitStorage::RequireValidFunctionState(fullCircuitID);
-    gc.fullCircuitInstances[fullCircuitID].component->acceptIterationAndStepAC();
+    const auto solve = [&]() {
+        component->forwsubs(false);
+        CircuitStorage::RequireValidFunctionState(fullCircuitID);
+        component->backsubs(false);
+        CircuitStorage::RequireValidFunctionState(fullCircuitID);
+    };
+    if (!optimization::fieldConvergence) {
+        component->deleteD(false);
+        component->calculateCurrent(false);
+        CircuitStorage::RequireValidFunctionState(fullCircuitID);
+        solve();
+        component->acceptIterationAndStepAC();
+        component->deleteD(false);
+        component->calculateCurrent(false);
+    } else {
+        requireValidErr(err);
+        std::sort(state.begin(),state.end(),std::less<NodeVariable*>{});
+        state.erase(std::unique(state.begin(),state.end()),state.end());
+        const auto resolve = [&](const auto& option) {
+            auto* node = const_cast<NodeVariable*>(&CircuitStorage::limitNode(fullCircuitID,option.id));
+            if (!std::binary_search(state.begin(),state.end(),node,std::less<NodeVariable*>{}))
+                throw hmgExcept("convergence","Unsolved AC node: %s",option.node.c_str());
+            return node;
+        };
+        convergence::FieldCheck fields;
+        fields.prepare(fullCircuitID,state,resolve);
+        struct ACWorkspace {
+            const std::vector<NodeVariable*>& nodes;
+            std::vector<cplx> saved;
+            explicit ACWorkspace(const std::vector<NodeVariable*>& list) : nodes(list) {
+                saved.reserve(nodes.size());
+                for (auto* node : nodes) {
+                    // Each frequency is an independent linear system. A
+                    // previous, nonzero solution would make a zero drive
+                    // converge to tiny round-off instead of exactly zero.
+                    node->setValue0AC(cplx0);
+                    node->setVAC(cplx0);
+                    saved.push_back(node->getFAC());
+                    node->setFAC(cplx0);
+                }
+                HmgFunction::refineDerivativeAC = true;
+                NodeVariable::compensateAC = true;
+            }
+            ~ACWorkspace() {
+                SimControl::reuseACReduction = false;
+                HmgFunction::refineDerivativeAC = false;
+                NodeVariable::compensateAC = false;
+                NodeVariable::collectBalanceAC = false;
+                for (size_t i = 0; i < nodes.size(); ++i) nodes[i]->setFAC(saved[i]);
+            }
+        } scratch(state);
+        const auto refresh = [&]() {
+            component->deleteD(false);
+            for (auto* node : state) node->extension->physicalMagnitude.store(0.,node->isConcurrent);
+            NodeVariable::collectBalanceAC = true;
+            component->calculateCurrent(false);
+            NodeVariable::collectBalanceAC = false;
+            CircuitStorage::RequireValidFunctionState(fullCircuitID);
+            double result = 0.;
+            for (const auto* node : state) {
+                const double scale = node->extension->physicalMagnitude.loadRvt(node->isConcurrent);
+                result = std::max(result,convergence::normalized(std::abs(node->getDAC()),scale,
+                    node->effectiveConvergenceProfile().balanceAbsolute,optimization::fieldBalanceRelative));
+            }
+            return result;
+        };
+        refresh();
+        unsigned confirmed = 0;
+        for (unsigned i = 1; ; ++i) {
+            solve();
+            SimControl::reuseACReduction = true;
+            const double change = fields.measureAC(err);
+            component->acceptIterationAndStepAC();
+            const double balance = refresh();
+            confirmed = change <= 1. && balance <= 1. ? confirmed+1 : 0;
+            if (confirmed >= 2) {
+                std::printf("AC FIELD: steps=%u field=%.9g probe=%.9g balance=%.9g\n",
+                    i,fields.fieldError,fields.probeError,balance);
+                break;
+            }
+            if (i >= (optimization::maxIterations ? optimization::maxIterations : 12)) {
+                if (fields.storedError > 1.)
+                    throw ConvergenceFailure("convergence","AC FIELD_PROBE cannot resolve the requested difference in stored potentials (ratio=%g)",fields.storedError);
+                throw ConvergenceFailure("convergence","Circuit %u failed AC FIELD checks in %u steps (field=%g, probe=%g, balance=%g)",
+                    fullCircuitID,i,fields.fieldError,fields.probeError,balance);
+            }
+        }
+    }
     circuitsWithDCState.insert(fullCircuitID);
-    gc.fullCircuitInstances[fullCircuitID].component->deleteD(false);
-    gc.fullCircuitInstances[fullCircuitID].component->calculateCurrent(false);
 #ifdef HMG_DEBUGPRINT
     std::cout << std::endl;
     gc.fullCircuitInstances[fullCircuitID].component->printNodeValueAC(0);

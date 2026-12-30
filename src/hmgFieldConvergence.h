@@ -103,6 +103,50 @@ public:
         return largest;
     }
 
+    // Complex amplitudes are perturbations about the operating point. In
+    // particular, a thermal field has no ambient offset in an AC solve.
+    double measureAC(double relative) {
+        const auto pending = [](const NodeVariable& node) {
+            return node.fieldTailAC() + NodeVariable::sumTailAC(
+                node.getValue0AC(),node.getVAC(),node.getValueAC());
+        };
+        std::fill(maxima.begin(),maxima.end(),Maximum{});
+        fieldError = probeError = storedError = fieldStorage = 0;
+        bool active = false;
+        for (const auto& member : members) {
+            const auto& node = *member.node;
+            if (!std::isfinite(std::abs(node.getValueAC())) || !std::isfinite(std::abs(node.getVAC())))
+                throw hmgExcept("convergence", "Non-finite AC value or correction");
+            if (member.group == none || node.convergenceRole != NodeVariable::ConvergenceRole::Potential) continue;
+            active = true;
+            auto& m = maxima[member.group];
+            ++m.count;
+            const cplx tail = pending(node);
+            m.scale = std::max(m.scale,std::abs(node.getValueAC()+tail));
+            m.change = std::max(m.change,std::abs(node.getVAC()));
+            m.storage = std::max(m.storage,std::abs(tail));
+        }
+        if (!active) throw hmgExcept("convergence","No solved physical potential in AC FIELD mode");
+        for (const auto& m : maxima) if (m.count) {
+            fieldError = std::max(fieldError,ratio(m.change+m.storage,m.scale,relative));
+            fieldStorage = std::max(fieldStorage,ratio(m.storage,m.scale,relative));
+        }
+        for (const auto& probe : probes) {
+            const auto& a = *members[probe.positive].node;
+            const auto* b = probe.negative == none ? nullptr : members[probe.negative].node;
+            if (a.convergenceRole != NodeVariable::ConvergenceRole::Potential ||
+                (b && b->convergenceRole != NodeVariable::ConvergenceRole::Potential))
+                throw hmgExcept("convergence","FIELD_PROBE cannot target an auxiliary current");
+            const cplx tail = pending(a) - (b ? pending(*b) : cplx0);
+            const cplx signal = (a.getValueAC() - (b ? b->getValueAC() : cplx0)) + tail;
+            const cplx step = a.getVAC() - (b ? b->getVAC() : cplx0);
+            const double scale = std::abs(signal);
+            probeError = std::max(probeError,ratio(std::abs(step)+std::abs(tail),scale,relative,probe.absolute));
+            storedError = std::max(storedError,ratio(std::abs(tail),scale,relative,probe.absolute));
+        }
+        return std::max(fieldError,probeError);
+    }
+
     // On the finest MG level compare the two ends of a whole V-cycle.
     // Also inspect the remaining diagonal correction in physical units.
     // This is a local check, not an inverse-Jacobian error bound.

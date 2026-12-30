@@ -1386,6 +1386,82 @@ void CircuitStorage::processProbesInstructions(IsInstruction*& first, uns curren
 
 
 //***********************************************************************
+// Distinguish storage loss from the error of the circuit solution. A
+// FLOAT request stays FLOAT, even if a separate DOUBLE or RAW file contains
+// the same signal. A difference is tested only when both nodes are saved.
+void CircuitStorage::checkFieldImage(const Probe& probe, const SimulationToSaveData& data) const {
+    const bool ac = (data.hflags & hftComplex) != 0;
+    const bool field = (data.hflags & hftI) == 0;
+    const auto circuit = probe.fullCircuitID;
+    const auto value = [&](size_t i) {
+        return ac ? data.saveValuesAC[i] : cplx{data.saveValuesDC[i],0.};
+    };
+    const auto rounded = [&](cplx v) {
+        const auto part = [](double x) {
+            if (!(std::abs(x) <= std::numeric_limits<float>::max()))
+                throw hmgExcept("FIELD HXIM","Non-finite or out of range FLOAT sample. Use DOUBLE.");
+            return double(float(x));
+        };
+        return cplx{part(v.real()),part(v.imag())};
+    };
+    const size_t count = ac ? data.saveValuesAC.size() : data.saveValuesDC.size();
+    if (count != probe.nodes.size()) throw hmgExcept("FIELD HXIM","Inconsistent sample count");
+    std::unordered_map<const NodeVariable*,size_t> watched;
+    struct Pair {
+        const NodeVariable* a;
+        const NodeVariable* b;
+        const optimization::FieldProbe* option;
+        double reference;
+    };
+    std::vector<Pair> pairs;
+    if (field) {
+        for (const auto& item : optimization::fieldProbes) {
+            if (item.positive.circuitId != circuit) continue;
+            const auto* a = &limitNode(circuit,item.positive.id);
+            const auto* b = item.negative.node == "-" ? nullptr : &limitNode(circuit,item.negative.id);
+            watched.emplace(a,count);
+            if (b) watched.emplace(b,count);
+            pairs.push_back({a,b,&item,ac ? 0. : optimization::convergenceDefault.reference});
+        }
+    }
+    double maximum = 0.;
+    size_t index = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const cplx v = value(i);
+        const double loss = std::abs(rounded(v)-v);
+        if (loss > maximum) { maximum = loss; index = i; }
+        if (!watched.empty()) {
+            const auto it = watched.find(&getNode(circuit,probe.nodes[i]));
+            if (it != watched.end()) it->second = i;
+        }
+    }
+    if (!ac && !pairs.empty()) {
+        for (const auto& profile : optimization::fieldNodes) {
+            if (profile.circuitId != circuit) continue;
+            const auto* a = &limitNode(circuit,profile.id);
+            if (!watched.count(a)) continue;
+            for (auto& pair : pairs) if (!pair.b && pair.a == a) pair.reference = profile.reference;
+        }
+    }
+    size_t checked = 0;
+    for (const auto& pair : pairs) {
+        const auto a = watched.at(pair.a);
+        const auto b = pair.b ? watched.at(pair.b) : 0;
+        if (a == count || (pair.b && b == count)) continue;
+        ++checked;
+        const auto exact = value(a) - (pair.b ? value(b) : cplx{pair.reference,0.});
+        const auto stored = rounded(value(a)) - (pair.b ? rounded(value(b)) : cplx{pair.reference,0.});
+        const double loss = std::abs(stored-exact);
+        const double limit = std::max(pair.option->absolute,sim.requestedError()*std::abs(exact));
+        if (loss > limit)
+            std::printf("FIELD HXIM warning: %s %s %s loss=%.17g limit=%.17g. Use DOUBLE or RAW for this measurement.\n",
+                data.fileName.c_str(),pair.option->positive.node.c_str(),pair.option->negative.node.c_str(),loss,limit);
+    }
+    std::printf("FIELD HXIM FLOAT: %s rounding=%.17g sample=%zu protected=%zu\n",
+        data.fileName.c_str(),maximum,maximum > 0. ? index+1 : 0,checked);
+}
+
+//***********************************************************************
 void CircuitStorage::processSaveInstructions(IsInstruction*& first, std::vector<uns>& probeIndex) {
 //***********************************************************************
     bool isNotFinished = true;
@@ -2375,10 +2451,13 @@ void SubCircuitFullMatrixReductorAC::forwsubs() {
     const ModelSubCircuit& model = static_cast<const ModelSubCircuit&>(*subckt.pModel);
     const bool isSymm = subckt.isJacobianMXSymmetrical(false);
 
-    YA.zero_unsafe();
-    XAT.zero_unsafe();
-    XB.zero_unsafe();
-    YB_NZB.zero_unsafe();
+    const bool reuse = SimControl::reuseACReduction;
+    if (!reuse) {
+        YA.zero_unsafe();
+        XAT.zero_unsafe();
+        XB.zero_unsafe();
+        YB_NZB.zero_unsafe();
+    }
     JA.zero(); // the defect of the external nodes is addad to the defect of the subckt component's JB so here not used
 
     [[maybe_unused]] cuns A1_nIONodes = model.getN_X_Nodes();
@@ -2441,6 +2520,7 @@ void SubCircuitFullMatrixReductorAC::forwsubs() {
                     JA[yDest] += compInstance.getJreducedAC(rowSrc);
                 else
                     JB[yDest] += compInstance.getJreducedAC(rowSrc);
+                if (reuse) continue;
 
                 // admittances 
 
@@ -2513,14 +2593,14 @@ void SubCircuitFullMatrixReductorAC::forwsubs() {
 
     // reduce (=Jacobi)
 
-    if (isSymm) {
+    if (!reuse && isSymm) {
         YB_NZB.symmetrize_from_upper();
         YB_NZB.math_symm_ninv_of_nonsymm();
         NZBXA.math_mul_t_unsafe(YB_NZB, XB);
         NZBXAT.transp(NZBXA);
         YRED.math_add_mul_t_symm(YA, XB, NZBXAT);
     }
-    else {
+    else if (!reuse) {
         YB_NZB.math_ninv_np();
         NZBXA.math_mul_t_unsafe(YB_NZB, XAT);
         NZBXAT.transp(NZBXA);
