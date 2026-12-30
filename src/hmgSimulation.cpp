@@ -427,13 +427,14 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
     rvt acceptedTime=SimControl::timeStepStop.getValueDC();
     if(!std::isfinite(target)||target<=acceptedTime)throw hmgExcept("ADAPTIVE_VOLTAGE","Target time must be finite and later than accepted time");
     rvt step=target-acceptedTime;
-    unsigned intermediate=0;
+    unsigned intermediate=0, holdGrowth=0;
     while(acceptedTime<target) {
         const bool countLimit=control.maximumIntermediateSteps && intermediate>=control.maximumIntermediateSteps;
         if(countLimit)step=target-acceptedTime;
         std::vector<rvt> previous;previous.reserve(monitored.size()+absolute.size());
         for(const auto* node:monitored)previous.push_back(node->getAcceptedValueDC());
         for(const auto& v:absolute)previous.push_back(v.first->getAcceptedValueDC());
+        double rejectedChange=0.;
         while(true) {
             step=std::min(step,target-acceptedTime);
             const rvt candidate=acceptedTime+step;
@@ -455,6 +456,7 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
                     if(step>control.minimumStep) {
                         restore();++optimization::adaptiveRejectedSteps;
                         std::cout<<"ADAPTIVE_VOLTAGE: rejected nonconverged t="<<trialEnd<<" dt="<<step<<" s\n";
+                        if(!absolute.empty())holdGrowth=3;
                         step=std::max(control.minimumStep,step/(absolute.empty()?2:4));continue;
                     }
                     if(!control.acceptNonconverged)throw;
@@ -496,7 +498,14 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
                 if(tooLarge && step>control.minimumStep && !countLimit) {
                     restore();++optimization::adaptiveRejectedSteps;
                     std::cout<<"ADAPTIVE_VOLTAGE: rejected change="<<maximumChange<<" dt="<<step<<" s\n";
-                    step=control.minimumStep;continue;
+                    const double excess=maximumChange/control.relativeLimit;
+                    // Large source jumps are independent of dt. For smaller
+                    // changes avoid restarting at the minimum on every retry.
+                    if(!absolute.empty() && excess<4. && (!rejectedChange || maximumChange<.95*rejectedChange))
+                        step=std::max(control.minimumStep,step*(.75/excess));
+                    else step=control.minimumStep;
+                    rejectedChange=maximumChange;
+                    continue;
                 }
                 if(!absolute.empty())std::cout<<"ADAPTIVE_DELTA: ratio="<<ratio<<"\n";
                 acceptedTime=SimControl::timeStepStop.getValueDC();
@@ -520,7 +529,14 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
                 // state change, leave headroom and avoid repeated overshoots.
                 if(absolute.empty())step=std::min(target-acceptedTime,step*8);
                 else {
-                    const double growth=std::clamp(.8/std::max(.1,ratio),.8,4.);
+                    // A forced voltage jump at minimum dt should not pin
+                    // a purely resistive response to the minimum forever.
+                    const double used=tooLarge?ratio:std::max(ratio,maximumChange/control.relativeLimit);
+                    double growth=std::clamp(.8/std::max(.1,used),.8,4.);
+                    if(holdGrowth) {
+                        --holdGrowth;
+                        growth=std::min(growth,1.);
+                    } else if(curretIterN>7)growth=std::min(growth,1.25);
                     step=std::min(target-acceptedTime,std::max(control.minimumStep,step*growth));
                 }
                 break;

@@ -59,8 +59,17 @@ def run(key,text,ok=True):
     times,dt,v,saved=map(float,(path/'result.txt').read_text().split())
     assert abs(v-x)<1.e-13 and abs(saved-h)<1.e-13 and abs(times-t)<1.e-13
     print(key,len(pairs),x,h)
+    if key=='jump':
+        assert log.count('rejected change=')==3
+        assert log.count('change limit exceeded at minimum step')==2
 
 run('history',base)
+jump=base.replace("N=1 B=1","N=2 B=1").replace("G G N0",
+    "U G N1 R0 1\nJ I N1 R0 PWL(0 1 1 1 1.000000000001 1.2 2 1.2)\nG G N0")
+jump=jump.replace(".END OPTIONAL","ADAPTIVE_VOLTAGE_NODE C N1\n.END OPTIONAL")
+jump=jump.replace('DC0=1 DC=1','PWL(0 1 1 1 1.000000000001 0 2 0)').replace(
+    '.SAVE RAW','.RUN C TIMESTEP DT=1 ERR=1e-9\n.SAVE RAW')
+run('jump',jump)
 
 run('cool',base.replace('DC0=1 DC=1','PWL(0 1 1 1 1.000000000001 0 2 0)').replace(
     '.SAVE RAW','.RUN C TIMESTEP DT=1 ERR=1e-9\n.SAVE RAW'))
@@ -75,4 +84,4 @@ run('old',base.replace('CONVERGENCE FIELD 0 1e-8 1e-12','CONVERGENCE RELATIVE 0 
 run('acceptLast',base.replace('.END OPTIONAL','ADAPTIVE_NONCONVERGENCE C ACCEPT_LAST\n.END OPTIONAL'),False)
 run('unbound',base.replace('ADAPTIVE_VOLTAGE C 0.1 1e-7 160',''),False)
 run('badCircuit',base.replace('DELTA C B0','DELTA D B0'),False)
-print('PASS 19 adaptive state checks')
+print('PASS 20 adaptive state checks')
