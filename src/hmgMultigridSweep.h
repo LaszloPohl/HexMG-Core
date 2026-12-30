@@ -1,6 +1,7 @@
 #pragma once
 #include "hmgComponent.h"
 #include <algorithm>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -101,6 +102,11 @@ class MultigridSweep {
         grid.calculateValueDC();
         grid.deleteYii(true);
         grid.calculateYiiDC();
+        return makeRows(grid,nodes,index,false);
+    }
+
+    bool makeRows(ComponentSubCircuit& grid, const std::vector<NodeVariable*>& nodes,
+                  std::unordered_map<NodeVariable*,size_t>& index, bool tangent) {
         // Keep prescribed rails separate from the unknowns.
         std::vector<size_t> count(nodes.size());
         struct Edge { size_t a, b; double g, current; };
@@ -116,17 +122,26 @@ class MultigridSweep {
         grid.visitDCElements([&](ComponentBase& element) {
             if (!eligible) return;
             const bool resistor = dynamic_cast<ComponentConstR*>(&element) != nullptr;
-            if (!resistor && !dynamic_cast<ComponentConstI*>(&element)) {
+            const bool branch = tangent && element.getModel().getN_ExternalNodes() == 2 &&
+                                dynamic_cast<Component_Function_Controlled_I_with_const_G*>(&element);
+            if (!resistor && !branch && !dynamic_cast<ComponentConstI*>(&element)) {
                 eligible = false;
                 return;
             }
             const auto a = id(element.getNode(0)), b = id(element.getNode(1));
-            const double value = element.getComponentValue().getValueDC();
+            double value = element.getComponentValue().getValueDC();
+            if (branch) {
+                // A symmetric positive approximation for a stand-alone
+                // two-terminal law. Reject active or multi-port devices.
+                const double u = element.getYDC(0,0), v = element.getYDC(1,1);
+                if (!(u>0. && v>0.)) { eligible=false; return; }
+                value = .5*u + .5*v;
+            }
             if (!std::isfinite(value) || (resistor && value <= 0.) || a == b) {
                 eligible = false;
                 return;
             }
-            edges.push_back({a,b,resistor ? value : 0.,resistor ? 0. : value});
+            edges.push_back({a,b,(resistor || branch) ? value : 0.,(resistor || branch) ? 0. : value});
             if (a < count.size()) ++count[a];
             if (b < count.size()) ++count[b];
         });
@@ -169,6 +184,97 @@ class MultigridSweep {
     }
 
 public:
+    // Final correction on the finest grid. Solve A*du = physical defect
+    // starting at zero. The small du is never added to the large potential
+    // during the sweeps. Fixed rails have zero correction.
+    bool refine(ComponentSubCircuit& grid, const std::vector<NodeVariable*>& nodes, double relative) {
+        if (!active) return false;
+        if (nonlinear) {
+            bool needed = false;
+            for (const auto* node : nodes) {
+                if (node->relativeBalanceError(relative) <= 1.) continue;
+                if (std::abs(node->getDDC()) > 64.*std::numeric_limits<double>::epsilon()*
+                    std::abs(node->getYiiDC()*node->getValue0DC())) return false;
+                needed = true;
+            }
+            if (!needed) return false;
+            std::unordered_map<NodeVariable*,size_t> index;
+            for (size_t i=0; i<nodes.size(); ++i) index.emplace(nodes[i],i);
+            MultigridSweep tangent;
+            tangent.active = tangent.makeRows(grid,nodes,index,true);
+            return tangent.refine(grid,nodes,relative);
+        }
+        std::vector<size_t> subset;
+        bool needed = false;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            const auto& node = *row.node;
+            if (!(row.diagonal > 0.) || node.getVDC() != 0.) return false;
+            const double resolution = 64.*std::numeric_limits<double>::epsilon()
+                                      *std::abs(node.getValue0DC())*row.diagonal;
+            const auto profile = node.effectiveConvergenceProfile();
+            const auto magnitude = node.extension->physicalMagnitude.loadRvt(node.isConcurrent);
+            const double limit = std::fma(relative,magnitude,profile.balanceAbsolute);
+            if (std::abs(node.getDDC()) > limit) {
+                if (std::abs(node.getDDC()) > resolution) return false;
+                needed = true;
+            }
+            if (limit <= resolution) subset.push_back(i);
+        }
+        if (!needed) return false;
+
+        // Only solve the principal submatrix on the poorly resolved rows.
+        // Fixed correction outside that set is zero. The full balance must
+        // still be checked after this trial, including all of its neighbours.
+        std::vector<double> correction(rows.size()), direction(voltage.size());
+        double norm = 0.;
+        for (size_t i : subset) {
+            rhs[i] = rows[i].node->getDDC();
+            direction[i] = rhs[i]/rows[i].diagonal;
+            norm += direction[i]*rhs[i];
+        }
+        for (unsigned j = 0; j < 320 && norm > 0.; ++j) {
+            double divisor = 0.;
+            for (size_t i : subset) {
+                double d = 0.;
+                for (size_t k = i ? rows[i-1].end : 0; k < rows[i].end; ++k) {
+                    const auto t = terms[k];
+                    if (t.neighbour != source)
+                        d += t.coefficient * (direction[i] - direction[t.neighbour]);
+                }
+                delta[i] = d;
+                divisor += d*direction[i];
+            }
+            if (!(divisor > 0.) || !std::isfinite(divisor)) return false;
+            double next = 0.;
+            bool done = true;
+            for (size_t i : subset) {
+                correction[i] += (norm/divisor)*direction[i];
+                rhs[i] -= (norm/divisor)*delta[i];
+                next += rhs[i]*(rhs[i]/rows[i].diagonal);
+                const auto& node = *rows[i].node;
+                const double limit = std::fma(relative,node.extension->physicalMagnitude.loadRvt(node.isConcurrent),
+                                              node.effectiveConvergenceProfile().balanceAbsolute);
+                if (std::abs(rhs[i]) > .1*limit) done = false;
+            }
+            if (done) break;
+            for (size_t i : subset)
+                direction[i] = rhs[i]/rows[i].diagonal + (next/norm)*direction[i];
+            norm = next;
+        }
+        for (size_t i : subset)
+            if (!std::isfinite(correction[i]) ||
+                std::abs(correction[i]) > 8192.*std::numeric_limits<double>::epsilon()*
+                                         std::abs(rows[i].node->getValue0DC())) return false;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            auto& node = *rows[i].node;
+            node.extension->fieldTail = 0.;
+            node.setVDC(correction[i]);
+            node.setValueAcceptedNoAlphaDC();
+        }
+        return true;
+    }
+
     void relax(ComponentSubCircuit& grid, unsigned n, double weight, bool finalStep = false) {
         if (!attempted) {
             attempted = true;

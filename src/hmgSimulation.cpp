@@ -167,9 +167,17 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
     // of the merit function and damp away even an exact linear correction.
     auto& circuit = *storage.fullCircuitInstances[fullCircuitID].component;
     bool linear = fieldMode && circuit.hasFixedSweepTopology();
+    // In a two-terminal conduction network a previously quiet row can
+    // stall a whole Newton step. Keep the local search for controlled
+    // multi-port devices and for a transient step with stored energy.
+    bool conduction = linear && !timeStep;
     if (linear) circuit.visitDCElements([&](ComponentBase& element) {
-        if (linear && !dynamic_cast<ComponentConstR*>(&element) && !dynamic_cast<ComponentConstI*>(&element))
-            linear = false;
+        if ((!linear && !conduction) || dynamic_cast<ComponentConstR*>(&element) ||
+            dynamic_cast<ComponentConstI*>(&element)) return;
+        linear = false;
+        if (element.getModel().getN_ExternalNodes()!=2 ||
+            !dynamic_cast<Component_Function_Controlled_I_with_const_G*>(&element))
+            conduction = false;
     });
     const bool backtrack=fieldMode ? !linear : (timeStep && !requestedIterations && std::any_of(
         optimization::adaptiveVoltage.begin(),optimization::adaptiveVoltage.end(),
@@ -214,6 +222,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
         double oldMerit=0;
         if(search){
             for(size_t i=0;i<nodes.size();++i)residualScales[i]={nodes[i]->extension->physicalMagnitude.loadRvt(nodes[i]->isConcurrent),nodes[i]->effectiveConvergenceProfile().balanceAbsolute};
+            if (conduction) fields.scaleSearch(residualScales);
             oldMerit=merit();
         }
         {
@@ -231,6 +240,11 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
         ++curretIterN;
         refresh(!timeStep && curretIterN==1); // Includes capacitor currents before accepting the step history.
         balanceError=measure(false);
+        // An entire field can be unexcited at startup (e.g. a source
+        // disabled during initialization). Its old residuals are
+        // all zero, so filling its missing scale leaves oldMerit unchanged.
+        if (search && conduction && curretIterN==1)
+            fields.scaleSearch(residualScales,true);
         if(search && balanceError>1 && merit()>oldMerit){
             double bestMerit=merit(),bestFactor=1;
             for(unsigned trial=1;trial<=(fieldMode ? 20u : 8u);++trial){

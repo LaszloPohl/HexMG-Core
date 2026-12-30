@@ -3367,7 +3367,7 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
         if (combine && !destGrid.hasFixedSweepTopology())
             throw hmgExcept("MG_EXTRAPOLATION", "Expected a stateless grid with constant topology");
         double passiveRatio = -1.;
-        uns corrections = 0;
+        uns corrections = 0, refinements = 0;
         uns confirmations = 0;
         if (finest && limit) {
             destGrid.collectConvergenceNodes(nodes);
@@ -3532,7 +3532,23 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             rvt maxBalance = rvt0;
             uns worst = 0;
             if (fieldMode) {
-                const double stateRatio = fields.measure(err, &previous);
+                // Refine a stalled branch balance without weakening its
+                // tolerance. Check the original physical currents again and
+                // include the unsaved low part in all measurement errors.
+                bool refined = false;
+                if (iV) {
+                    struct Compensation {
+                        bool saved = NodeVariable::compensatedIteration;
+                        Compensation() { NodeVariable::compensatedIteration = true; }
+                        ~Compensation() { NodeVariable::compensatedIteration = saved; }
+                    } compensation;
+                    refined = sweeps[iDestLevel].refine(destGrid,nodes,optimization::fieldBalanceRelative);
+                    if (refined) {
+                        ++refinements;
+                        evaluate(false);
+                    }
+                }
+                const double stateRatio = fields.measure(err, &previous, refined);
                 maxChange = stateRatio * err;
                 for (uns i = 0; i < nodes.size(); ++i) {
                     const auto& node = *nodes[i];
@@ -3542,6 +3558,7 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
                         worst = i;
                     }
                     previous[i] = node.getValueDC();
+                    if (refined) nodes[i]->extension->fieldTail = 0.;
                 }
             } else {
                 const rvt eps = std::numeric_limits<rvt>::epsilon();
@@ -3605,6 +3622,7 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
                 if (fieldMode) {
                     fields.reportMeasurement();
                     if (combine) mix.report();
+                    if (refinements) std::printf("Multigrid compensated balances: %u\n",refinements);
                     if (passiveRatio >= 0)
                         std::printf("Multigrid passive: bound/limit=%.9g corrections=%u\n", passiveRatio, corrections);
                     std::printf("Multigrid FIELD: cycle=%u state/limit=%.9g probe/limit=%.9g balance/limit=%.9g confirmations=%u\n",

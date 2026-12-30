@@ -96,6 +96,25 @@ def check(exe, root):
         data = options(pair()).replace('CONVERGENCE FIELD 0.0 1e-08 1e-25\nFIELD_PROBE FINE N0 N1 0',hint)
         run(exe,root,f'badmix{j}',data,failure=reason)
         total += 1
+    # One well-resolved 1 V signal and a differential branch close to 25 V.
+    # A sub-ulp branch correction can satisfy KCL without making a requested
+    # measurement representable in the double output.
+    for j, drive in enumerate((1.e-10, 1.e-14, 1.e-18)):
+        raw = pair(leak=1., drive=drive, command=command, limit=18)
+        raw = raw.replace('SUBCIRCUIT N=2', 'SUBCIRCUIT N=3')
+        raw = raw.replace('.END MODEL HI','G2 G N2 GND 1\nI2 I N2 GND DC=1 DC0=1\n.END MODEL HI')
+        for k, hint in enumerate(('', 'FIELD_PROBE FINE N0 N1 0')):
+            expected = 'Did not converge' if k and j else None
+            result = run(exe,root,f'low{j}_{k}',options(raw,25.,probe=hint),failure=expected)
+            if result:
+                (a,b),log = result
+                if 'Multigrid compensated balances:' not in log:
+                    raise AssertionError(log[-600:])
+                if max(abs(a-25.-drive/3.),abs(b-25.+drive/3.)) > math.ulp(25.):
+                    raise AssertionError((j,k,a,b))
+                if k and abs(1.5*(a-b)/drive-1.)>1.e-4:
+                    raise AssertionError((j,k,a,b))
+            total += 1
     # A finite iteration request must not be reported as convergence.
     _, log = run(exe, root,'fixed',options(pair(command=command+' ITERS=3')))
     if 'cycles=3 ' not in log or 'fixed count, not converged' not in log:

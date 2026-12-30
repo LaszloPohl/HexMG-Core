@@ -91,6 +91,24 @@ public:
         });
     }
 
+    // Separate units in the line search. A quiet row must not dominate a
+    // Newton direction through its near-zero old branch sum. This changes
+    // only the ranking of trial steps, never the physical stopping test.
+    void scaleSearch(std::vector<std::pair<double,double>>& scales, bool initial = false) const {
+        std::vector<double> peak(maxima.size());
+        for (size_t i = 0; i < members.size(); ++i) {
+            const auto& m = members[i];
+            if (m.group != none && m.node->convergenceRole == NodeVariable::ConvergenceRole::Potential)
+                peak[m.group] = std::max(peak[m.group],initial ?
+                    m.node->extension->physicalMagnitude.loadRvt(m.node->isConcurrent) : scales[i].first);
+        }
+        for (size_t i = 0; i < members.size(); ++i) {
+            const auto& m = members[i];
+            if (m.group != none && m.node->convergenceRole == NodeVariable::ConvergenceRole::Potential)
+                if (!initial || !scales[i].first) scales[i].first = peak[m.group];
+        }
+    }
+
     // A bound on each potential can also be used for a protected difference.
     template<class Estimate>
     double checkBounds(double relative, const Estimate& estimate) const {
@@ -195,7 +213,7 @@ public:
     // On the finest MG level compare the two ends of a whole V-cycle.
     // Also inspect the remaining diagonal correction in physical units.
     // This is a local check, not an inverse-Jacobian error bound.
-    double measure(double relative, const std::vector<rvt>* previous = nullptr) {
+    double measure(double relative, const std::vector<rvt>* previous = nullptr, bool refined = false) {
         if (previous && previous->size() != members.size())
             throw hmgExcept("convergence", "Mismatched multigrid field snapshot");
         const auto beforeValue = [&](size_t i) {
@@ -226,7 +244,7 @@ public:
             ++m.count;
             const double signal = node.getValueDC() - member.reference;
             const double change = node.getValueDC() - beforeValue(i);
-            const double remainder = previous ? 0. : pendingTail(node);
+            const double remainder = previous && !refined ? 0. : pendingTail(node);
             m.scale = std::max(m.scale, std::abs(signal + remainder));
             m.change = std::max({m.change, std::abs(step), std::abs(change)});
             m.storage = std::max(m.storage, std::abs(remainder));
@@ -250,7 +268,7 @@ public:
             const double step = update(a) - (b ? update(*b) : 0.);
             // A small difference between two large numbers may be impossible
             // to resolve even when their individual corrections are tiny.
-            const double remainder = previous ? 0. : pendingTail(a) - (b ? pendingTail(*b) : 0.);
+            const double remainder = previous && !refined ? 0. : pendingTail(a) - (b ? pendingTail(*b) : 0.);
             return Reading{after,step,after-before,remainder};
         });
     }

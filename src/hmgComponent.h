@@ -2751,7 +2751,10 @@ public:
     //***********************************************************************
         if (isDC) {
             crvt G = pars[0].get();
-            crvt IG = G * (externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC());
+            rvt voltage = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
+            if (NodeVariable::compensatedIteration)
+                voltage += externalNodes[0]->fieldTailDC() - externalNodes[1]->fieldTailDC();
+            crvt IG = G * voltage;
             crvt Ifull = componentValue.getValueDC() - IG;
             componentCurrent.setValueDC(-Ifull);
             externalNodes[0]->addPhysicalCurrentDC(Ifull);
@@ -2804,7 +2807,26 @@ public:
                     break;
             }
         }
-        model.controlFunction->evaluate(&model.indexField[0], &workField[0], this, LineDescription(), functionComponentParams.size() == 0 ? nullptr : &functionComponentParams.front());
+        auto* params = functionComponentParams.empty() ? nullptr : functionComponentParams.data();
+        if (NodeVariable::compensatedIteration) {
+            const auto low = externalNodes[0]->fieldTailDC() - externalNodes[1]->fieldTailDC();
+            if (low != 0.) {
+                uns slot[2] = {};
+                for (const auto& instruction : load)
+                    if (instruction.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue &&
+                        instruction.nodeOrVarIndex < 2)
+                        slot[instruction.nodeOrVarIndex] = model.indexField[instruction.functionParamIndex];
+                if (slot[0] && slot[1]) {
+                    if (auto* custom = dynamic_cast<const HmgF_CustomFunction*>(model.controlFunction)) {
+                        custom->evaluateWithDifference(model.indexField.data(), workField.data(), this,
+                                                       params, slot[0], slot[1], low);
+                        componentValue.setValueDC(workField[0]);
+                        return;
+                    }
+                }
+            }
+        }
+        model.controlFunction->evaluate(model.indexField.data(), workField.data(), this, LineDescription(), params);
         componentValue.setValueDC(workField[0]);
         // printf("** Value = %g **\n", workField[0]);
     }

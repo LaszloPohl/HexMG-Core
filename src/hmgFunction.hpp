@@ -2919,6 +2919,13 @@ public:
     //***********************************************************************
     int evaluate([[maybe_unused]] cuns* indexField, [[maybe_unused]] rvt* workField, [[maybe_unused]] ComponentAndControllerBase* owner, [[maybe_unused]] const LineDescription& ownerLine, [[maybe_unused]] ComponentAndControllerBase** pComponentParams)const noexcept override {
     //***********************************************************************
+        return evaluateWithDifference(indexField,workField,owner,pComponentParams,0,0,0.);
+    }
+    // A compensated branch voltage can be much smaller than the common
+    // potential. Only a subtraction between the original two input slots
+    // receives that difference. Assigning to either slot invalidates it.
+    int evaluateWithDifference(cuns* indexField, rvt* workField, ComponentAndControllerBase* owner,
+            ComponentAndControllerBase** pComponentParams, uns first, uns second, rvt low) const noexcept {
         // Parameters are checked before execution; computed locals/RET on all
         // exits. Synthetic derivative samples are not accepted physical states.
         if(!function_guard::derivativeDepth) {
@@ -2985,6 +2992,14 @@ public:
                         jumpValue = line.pFunction->evaluate(indexField + base, workField, owner, line, fwCompPars);
                     }
                     break;
+            }
+            if (low != 0. && line.pFunction->getN_IndexField() > 0) {
+                const auto* op = indexField + base;
+                if (dynamic_cast<const HmgBuiltInFunction_SUB*>(line.pFunction)) {
+                    if (op[2]==first && op[3]==second) workField[op[0]] += low;
+                    if (op[2]==second && op[3]==first) workField[op[0]] -= low;
+                }
+                if (op[0]==first || op[0]==second) low = 0.;
             }
             if (jumpValue != 0) { // jump instruction
                 if (jumpValue == returnInstructionID) // return instruction
