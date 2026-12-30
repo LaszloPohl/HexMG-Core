@@ -2375,14 +2375,24 @@ void TypedFullMatrixReductorDC<Scalar>::forwsubs() {
 
     // Refresh matrices
 
-    bool isJacobiChanged = YAcopy.refresh_unsafe(YAwork);
-    if (!isSymm) isJacobiChanged = XATcopy.refresh_unsafe(XATwork) || isJacobiChanged;
-    isJacobiChanged = XBcopy.refresh_unsafe(XBwork) || isJacobiChanged;
-    isJacobiChanged = YBcopy.refresh_unsafe(YBwork) || isJacobiChanged;
+    bool isJacobiChanged = !isInitializedDC;
+    if (isInitializedDC) {
+        isJacobiChanged = YAcopy.refresh_unsafe(YAwork);
+        if (!isSymm) isJacobiChanged = XATcopy.refresh_unsafe(XATwork) || isJacobiChanged;
+        isJacobiChanged = XBcopy.refresh_unsafe(XBwork) || isJacobiChanged;
+        isJacobiChanged = YBcopy.refresh_unsafe(YBwork) || isJacobiChanged;
+    }
+    else {
+        YAcopy.copy_unsafe(YAwork);
+        if (!isSymm) XATcopy.copy_unsafe(XATwork);
+        XBcopy.copy_unsafe(XBwork);
+        YBcopy.copy_unsafe(YBwork);
+    }
 
     // reduce (=Jacobi)
 
     if (isJacobiChanged) {
+        isInitializedDC = false;
         if (isSymm) {
             NZB.copy_from_symm_to_nonsymm(YBcopy);
             NZB.math_symm_ninv_of_nonsymm();
@@ -2397,6 +2407,7 @@ void TypedFullMatrixReductorDC<Scalar>::forwsubs() {
             NZBXAT.transp(NZBXA);
             YRED.math_add_mul_t_unsafe(YAcopy, XBcopy, NZBXAT);
         }
+        isInitializedDC = true;
     }
 
     // forward (=defects)

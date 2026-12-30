@@ -4667,6 +4667,7 @@ class TypedFullMatrixReductorDC {
     matrix<Scalar> NZB, NZBXA, NZBXAT;
     vektor<Scalar> JA, JB, NZBJB, UA, UB;
     //***********************************************************************
+    bool isInitializedDC = false;
     ComponentSubCircuit* pSubCircuit;
     //***********************************************************************
 public:
@@ -4675,6 +4676,7 @@ public:
     //***********************************************************************
     void alloc() {
     //***********************************************************************
+        isInitializedDC = false;
         const ModelSubCircuit& model = static_cast<const ModelSubCircuit&>(*pSubCircuit->pModel);
         const bool isSymm = pSubCircuit->isJacobianMXSymmetrical(true);
         cuns Arow = model.getN_X_Nodes();
