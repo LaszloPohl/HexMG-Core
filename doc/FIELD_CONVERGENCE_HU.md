@@ -152,3 +152,9 @@ Ez az eljárás rögzített kapcsolású, pozitív vezetéseket és állandó á
 Két csomópont közvetlen kivonásánál a függvénykiértékelő figyelembe veszi a tárolt értékekhez tartozó maradékot. Ha a függvény felülírja valamelyik paramétert, a korrekció ettől a ponttól már nem használható. Egy külön védett feszültségkülönbség továbbra is lehet túl kicsi az előírt pontosságú tároláshoz. Ezt az esetet a [gyenge jelek próbája](../tests/field_multigrid_runtime.py) külön ellenőrzi.
 
 Az egyszerű kétpólusú DC-hálózatoknál a Newton-lépés hosszának kiválasztásakor az azonos fizikai mennyiséghez tartozó sorok közös skálát kapnak. Így egy kezdetben árammentes sor önmagában nem rövidíti le az egész lépést. A végleges egyensúlyvizsgálat minden sorra külön érvényes. Tárolókkal végzett időlépéshez, vezérlőkhöz és többpólusú elektrotermikus eszközökhöz megmarad a helyi lépésválasztás.
+
+### Ha a durva rács korrekciója szétfut
+
+A finom rácson a FIELD feltétel ellenőrzése előtt a solver megvizsgálja az állapotot, a csomóponti mérleget, az ágáramok abszolút összegét, a tűrést és az átlós vezetést. Érvénytelen extrapolációs próbánál visszaállítja a korábbi állapotot. Ha a rendes V-ciklus eredménye érvénytelen, a program közli a ciklus és a csomópont sorszámát, és hibával tér vissza. A hibás eredményt nem írja ki.
+
+A próba két eltérő hővezetésű rétegsoron is szükséges volt. A hőmérsékletet a geometriai távolság arányában átadó változat az ötödik ciklusban túlcsordult. A rétegeken átvezető hőellenállás arányában interpolálva mindkét modell konvergált. Az áramkörszimulátor általános modellből nem tudja kitalálni a helyes átadási súlyokat. Ezeket a fájl készítője adja meg. A javítás az optimalizált solver FIELD üzemére vonatkozik.

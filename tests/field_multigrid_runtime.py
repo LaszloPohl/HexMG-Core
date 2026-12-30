@@ -115,6 +115,19 @@ def check(exe, root):
                 if k and abs(1.5*(a-b)/drive-1.)>1.e-4:
                     raise AssertionError((j,k,a,b))
             total += 1
+    # A very weak coarse return path makes successive corrections grow
+    # without bound. A nested fine node enables the nonlinear sweep. The
+    # balance checker must never terminate the process with an uncaught
+    # exception, even with stateless extrapolation enabled.
+    unstable = iteration_law(command).replace('G0 G N0 GND 1', 'G0 G N0 GND 1e-10', 1)
+    unstable = unstable.replace('I1 I N1 GND DC=-1 DC0=-1', 'I1 I N1 GND DC=1 DC0=1')
+    unstable = unstable.replace('.MODEL HI SUBCIRCUIT N=2',
+        '.MODEL LEAF SUBCIRCUIT X=1 N=1\nGR G N0 X0 1\n.END MODEL LEAF\n'
+        '.MODEL HI SUBCIRCUIT N=2\nLEAF0 MODEL LEAF N0')
+    for j, hint in enumerate(('', 'MG_EXTRAPOLATION STATELESS\n')):
+        data = options(unstable).replace('.END OPTIONAL', hint + '.END OPTIONAL')
+        run(exe, root, f'diverged{j}', data, failure='invalid balance in cycle')
+        total += 1
     # A finite iteration request must not be reported as convergence.
     _, log = run(exe, root,'fixed',options(pair(command=command+' ITERS=3')))
     if 'cycles=3 ' not in log or 'fixed count, not converged' not in log:

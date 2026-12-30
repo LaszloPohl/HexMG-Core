@@ -3540,6 +3540,23 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
                     return false;
                 }
                 CircuitStorage::RequireValidFunctionState(destLevel.indexFineFullCircuit);
+                // Mixing and compensated sweeps both read the local balance
+                // before FieldCheck::measure. Reject an invalid trial while the
+                // last valid state is still available for restoration.
+                if (fieldMode) for (uns i = 0; i < nodes.size(); ++i) {
+                    const auto& node = *nodes[i];
+                    const double u = node.getValueDC();
+                    const double d = node.getDDC();
+                    const double m = node.extension->physicalMagnitude.loadRvt(node.isConcurrent);
+                    const double tolerance = std::fma(optimization::fieldBalanceRelative, m,
+                                                      node.effectiveConvergenceProfile().balanceAbsolute);
+                    if (std::isfinite(u) && std::isfinite(d) && std::isfinite(m) && m >= 0.
+                        && std::isfinite(tolerance) && tolerance > 0. && std::isfinite(node.getYiiDC())) continue;
+                    if (trial) return false;
+                    throw hmgExcept("hmgMultigrid::solveDC",
+                        "Non-finite fine-grid state or invalid balance in cycle %u, node %u: u=%g d=%g magnitude=%g tolerance=%g diagonal=%g.",
+                        iV+1, i, u, d, m, tolerance, node.getYiiDC());
+                }
                 return true;
             };
             evaluate(false);
