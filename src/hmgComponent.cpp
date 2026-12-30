@@ -2407,6 +2407,22 @@ void TypedFullMatrixReductorDC<Scalar>::forwsubs() {
             NZBXAT.transp(NZBXA);
             YRED.math_add_mul_t_unsafe(YAcopy, XBcopy, NZBXAT);
         }
+        // One external and one internal potential. When the port is
+        // connected only to the internal node, conservation gives
+        // A = -Z (or A = -X). Factor the Schur complement A-X*Z/B
+        // before subtracting almost equal terms. In particular a
+        // floating leaf has exactly zero admittance, in either precision.
+        if (YRED.get_row() == 1 && YRED.get_col() == 1 &&
+            YBcopy.get_row() == 1 && YBcopy.get_col() == 1) {
+            const Scalar a = YAcopy.get_elem(0, 0), b = YBcopy.get_elem(0, 0);
+            const Scalar x = XBcopy.get_elem(0, 0);
+            const Scalar z = isSymm ? x : XATcopy.get_elem(0, 0);
+            if (a == -z || a == -x) {
+                const Scalar rest = b + (a == -z ? x : z);
+                if (abs(rest) < abs(b) * 0.5)
+                    YRED.get_elem(0, 0) = a * (rest / b);
+            }
+        }
         isInitializedDC = true;
     }
 

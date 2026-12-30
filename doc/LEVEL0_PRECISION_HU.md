@@ -79,3 +79,30 @@ használ, időlépés- és frekvenciaváltással. Külön szélsőséges Schur-k
 DOUBLE elutasít, AUTO az extended eredményt őrzi. A korábbi 42 sorolvasóeset
 és a dekorált/eredeti 18 cellás bemenet bájtszintű összevetése megmarad.
 Nem változott alkatrészfizika, állapotelfogadási sorrend vagy HXIM-formátum.
+
+## 2026. december 30. Egyetlen belső és egyetlen külső csomópont
+
+Az időben változó hővezetésnél egy szigetelt ágat a hálózat redukciója
+után pontosan nullának kell látni. Ha az egyetlen ág vezetése 1250,
+a korábbi képlet a nagyobb pontosságú ellenőrzésben 7,7·10⁻³⁰ értéket
+adott. A DOUBLE eredménye nulla volt, így az összehasonlítás jogosan
+észlelt eltérést. Ugyanez a kivonás egy valódi kis maradék pontosságát is
+leronthatta.
+
+A redukált vezetés A − XZ/B. Ha A = −Z, ugyanez A·((B+X)/B). Ha A = −X,
+a második alakban X helyére Z kerül. Az új képletet csak a fenti pontos
+egyezéskor és |B+X| < |B|/2, illetve |B+Z| < |B|/2 esetén alkalmazzuk.
+A 10⁹ és 1 S soros eredőjéből így a kis tag is megmarad. A pontosság
+ellenőrzése és az AUTO működése változatlan. Az alapsolverben nincs
+DOUBLE és EXTENDED közötti összevetés. A 24 peremteszt elakadását okozó
+külön ellenőrzés csak az optimalizált változatban szerepel.
+
+A check_precision.py mindkét Release-példánnyal 52 sikeres próbát adott.
+A korábbi teszt nulla frekvenciát is érvényes AC-pontnak tekintett.
+Ezt a jelenlegi beolvasó mindkét ágon elutasítja, ezért a nulla külön
+elutasítási próba, az RC-sor legkisebb körfrekvenciája 10⁻⁸/(RC).
+A 10⁻²⁰ Ω-os ellenállásnál két külön ellenőrzés van. A kiegyenlített
+kapcsolásban nulla áram folyik rajta, a DOUBLE elutasít és az AUTO
+visszavált. Az eredeti 1 A-es kapcsolásban a tárolt 1 V körüli
+potenciálokból a 10⁻²⁰ V-os esés elveszik. A maradékáram miatt ezt ma
+mindkét solver elutasítja. Ez továbbra is ábrázolási korlát.
