@@ -80,6 +80,7 @@ struct AdaptiveVoltageNode {
     std::string circuit,node;
     unsigned circuitId=0;
     DeepInterfaceNodeID id;
+    double absoluteLimit=0.; // zero selects the original relative voltage test
 };
 inline std::vector<AdaptiveVoltage> adaptiveVoltage;
 inline std::vector<AdaptiveVoltageNode> adaptiveVoltageNodes;
@@ -243,6 +244,13 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
         } else if(t.size()==3 && t[0]=="ADAPTIVE_NONCONVERGENCE" && t[2]=="ACCEPT_LAST") {
             if(std::find(nextNonconvergence.begin(),nextNonconvergence.end(),t[1])!=nextNonconvergence.end())fail();
             nextNonconvergence.push_back(t[1]);
+        } else if(t.size()==4 && t[0]=="ADAPTIVE_DELTA") {
+            if(!adaptiveNodeKeys.emplace(t[1],t[2]).second)fail();
+            double limit=0.;
+            const auto end=t[3].data()+t[3].size();
+            const auto parsed=std::from_chars(t[3].data(),end,limit);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=end||!std::isfinite(limit)||limit<=0.)fail();
+            nextAdaptiveNodes.push_back({t[1],t[2],0,{},limit});
         } else if(t.size()==3 && t[0]=="ADAPTIVE_VOLTAGE_NODE") {
             if(!adaptiveNodeKeys.emplace(t[1],t[2]).second)fail();
             nextAdaptiveNodes.push_back({t[1],t[2],0,{}});

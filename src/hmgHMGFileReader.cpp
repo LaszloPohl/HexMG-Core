@@ -1020,12 +1020,17 @@ void HmgFileReader::ReadFile(const std::string& fileNameWithPath) {
         auto& names=HMGFileListItem::globalNames;
         const auto control=std::find_if(optimization::adaptiveVoltage.begin(),optimization::adaptiveVoltage.end(),
             [&](const auto& item){return item.circuit==option.circuit;});
-        if(control==optimization::adaptiveVoltage.end())throw hmgExcept("ADAPTIVE_VOLTAGE_NODE","Missing ADAPTIVE_VOLTAGE for %s",option.circuit.c_str());
+        const bool absolute=option.absoluteLimit>0.;
+        const auto* key=absolute?"ADAPTIVE_DELTA":"ADAPTIVE_VOLTAGE_NODE";
+        if(control==optimization::adaptiveVoltage.end())throw hmgExcept(key,"Missing ADAPTIVE_VOLTAGE for %s",option.circuit.c_str());
+        if(absolute && (control->acceptNonconverged || !optimization::fieldConvergence))
+            throw hmgExcept(key,"Absolute state limits require FIELD and converged time steps");
         option.circuitId=control->circuitId;
         std::vector<char> node(option.node.begin(),option.node.end());node.push_back(0);
         if(!names.textToDeepInterfaceNodeID(node.data(),option.circuitId,option.id)||option.id.isController||option.id.nodeID.isStepStart||
-           (option.id.nodeID.type!=nvtN&&option.id.nodeID.type!=nvtX&&option.id.nodeID.type!=nvtY&&option.id.nodeID.type!=nvtO))
-            throw hmgExcept("ADAPTIVE_VOLTAGE_NODE","Expected physical potential node: %s",option.node.c_str());
+           (option.id.nodeID.type!=nvtN&&option.id.nodeID.type!=nvtX&&option.id.nodeID.type!=nvtY&&option.id.nodeID.type!=nvtO&&
+            !(absolute && option.id.nodeID.type==nvtB)))
+            throw hmgExcept(key,"Unsupported adaptive node: %s",option.node.c_str());
     }
     for(auto& option:optimization::newtonForwardLimits) {
         auto& names=HMGFileListItem::globalNames;

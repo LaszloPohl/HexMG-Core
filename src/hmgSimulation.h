@@ -37,7 +37,7 @@ class Simulation {
     bool isTau = false;
 
     void iterate(); // always DC
-    void runRelativeDC(bool timeStep, uns requestedIterations);
+    void runRelativeDC(bool timeStep, uns requestedIterations, bool canRetry=false);
     void runDC(uns requestedIterations = 0);
     void runTimeStep(uns requestedIterations = 0);
     void runAdaptiveTimeStep(const RunData&, const optimization::AdaptiveVoltage&);

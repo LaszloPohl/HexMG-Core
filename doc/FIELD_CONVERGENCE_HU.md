@@ -96,3 +96,24 @@ A megoldás pontossága és az eredmény tárolási pontossága különbözhet. 
 Például 25,0001 °C és 25 °C különbsége 0,0001 K. Ha kifejezetten erre kérünk 0,0001 relatív pontosságot, a megengedett eltérés 0,01 µK. A 25,0001 °C FLOAT-ra kerekítése közben körülbelül 0,818 µK vész el. Ilyenkor DOUBLE mentés vagy a különbség közvetlen tárolása célszerű. Az iterációk szaporítása a már kerekített adatot nem javítja.
 
 A [célpróba](../tests/field_ac_runtime.py) önálló komplex RC-megoldást, ismételt frekvenciát, nagyon kis jelet, nagy vezetést, védett különbséget és mindkét fájlformátumot ellenőriz. Az [AC](../tests/ac_runtime.py) és a [nemlineáris AC](../tests/nonlinear_ac_runtime.py) teszt a --field kapcsolóval ugyanezt a pontossági módot használja.
+
+## A hiszterézis ellenőrzése egy időlépésen belül
+
+A `FIELD` azt vizsgálja, sikerült-e az adott időlépés egyenleteit megoldani. Egy hosszú lépés végén is teljesülhet ez a feltétel, miközben az átkapcsolás jelentős része két mentett kép közé esett. Az optimalizált solverben ezért külön megadható, hogy egy elfogadott belső lépés alatt mennyit változhat egy kiválasztott állapot. Az alábbi részletben az N0 hőmérséklet vagy melegedés, a B0 a HYS_1 által kiszámított fázishányad.
+
+```text
+.OPTIONAL HEXMG_OPT 1
+CONVERGENCE FIELD 0 1e-8 1e-12
+ADAPTIVE_VOLTAGE C 0.1 1e-11 4000
+ADAPTIVE_DELTA C CELL.N0 3
+ADAPTIVE_DELTA C CELL.B0 0.01
+.END OPTIONAL
+```
+
+A két utolsó sor szerint két egymás utáni állapot között a hőmérséklet legfeljebb 3 K-t, a fázishányad legfeljebb 0,01-et változhat bármelyik irányban. Egy 0,24-ről 0,27-re növekvő hányad háromszoros túllépést jelent. A program visszaállítja a lépés eleji állapotot, beleértve a hiszterézist és a kondenzátorokat is. Ebben a példában az elvetett lépés hosszának 0,8/3 részével próbálja újra a megoldást. A legszigorúbb jel dönt. A mentési időpontok változatlanok.
+
+A kiegészítés az `ADAPTIVE_VOLTAGE` időléptetőhöz tartozik. A sorban a 0,1 kizárólag a külön megjelölt relatív feszültségváltozásra vonatkozik. A példában ilyen csomópont nincs. A két utolsó szám a legkisebb megkísérelt belső időlépés másodpercben és a közbenső lépések felső határa két előírt időpont között. A maradék a végpont eléréséhez ennél rövidebb is lehet. Ha valamelyik határ miatt már nem lehet teljesíteni az abszolút változáskorlátot, a program hibát jelez. A régi relatív feszültségfigyelés továbbra is jelezhet kényszerített lépést például ugrásszerű gerjesztéskor. Egy csomópontot név szerint csak egyszer lehet megadni. A kapcsoló csak `FIELD` mellett használható, és kizárja az utolsó, nem konvergált állapot elfogadását.
+
+A [19 célpróba](../tests/adaptive_delta_runtime.py) egy 1 Ω-os és 1 F-os párhuzamos RC-tagot is tartalmaz. Az első másodpercben 1 A a gerjesztés, a következőben nulla. Minden elfogadott lépésre külön kiszámítottuk az új értéket az (u + I·Δt)/(1 + Δt) képlettel, majd a hiszterézisállapotot is. A 21. lépés után a fázishányad 1, a 36. lépés végén 0,34179575. A nagyobb, sikertelen próbák nem hagytak nyomot a mentett megoldásban.
+
+A változás korlátozása önmagában nem becsüli meg az időbeli diszkretizáció hibáját. A két végpont közötti rövid, ugyanoda visszatérő impulzus észrevétlen maradhat. Az ismert gerjesztési töréspontokat továbbra is külön időpontként kell felvenni. Az opcionális blokkot figyelmen kívül hagyó alapsolver számára a szükséges időpontokat közönséges `.RUN` utasításokban kell rögzíteni.

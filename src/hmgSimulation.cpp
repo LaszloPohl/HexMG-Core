@@ -85,7 +85,7 @@ struct DissipationStartup {
 }
 
 // A separate path leaves the legacy and multigrid stopping rules unchanged.
-void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
+void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canRetry) {
     if(requestedIterations==0) requireValidErr(err);
     const double relative=requestedIterations ? RunData{}.err : err;
     auto& storage=CircuitStorage::getInstance();
@@ -182,7 +182,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
     };
     curretIterN=0;
     double stateError=0, balanceError=0;
-    unsigned confirmations=0, unresolved=0;
+    unsigned confirmations=0, unresolved=0, stalled=0;
     const unsigned limit=requestedIterations?requestedIterations:
         optimization::maxIterations?optimization::maxIterations:(timeStep?100u:101u);
     {
@@ -199,7 +199,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
         // Joule source during startup. Every candidate, including the first,
         // is tested with the full physical heat, residuals and guards.
         const auto priorLimits = optimization::limitedNewtonSteps;
-        bool shortened = false;
+        bool shortened = false, noDescent = false;
         const bool search=backtrack && (curretIterN>0 || fieldMode);
         double oldMerit=0;
         if(search){
@@ -237,9 +237,15 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations) {
             stateError=measure(true);CircuitStorage::AcceptIterationDC(fullCircuitID);refresh();
             balanceError=measure(false);
             shortened = bestFactor < 1;
+            noDescent = bestFactor<=1./256 && bestMerit>=oldMerit*(1.-1.e-4);
             std::cout<<"NEWTON_BACKTRACK factor="<<bestFactor<<" merit="<<oldMerit<<" -> "<<bestMerit<<"\n";
         }
         if (fieldMode) {
+            // The caller can restore the full time-step checkpoint. Do not
+            // shortcut DC, fixed time steps, or a last attempt at minimum dt.
+            stalled = noDescent && balanceError>1 && curretIterN>1 ? stalled+1 : 0;
+            if(canRetry && stalled>=2)
+                throw ConvergenceFailure("convergence","No descent in two damped steps of circuit %u",fullCircuitID);
             // Only a subsequent full solve at the accepted physical state
             // may confirm a small correction. Never use a damped predictor.
             if (curretIterN>1 && !shortened && priorLimits==optimization::limitedNewtonSteps &&
@@ -410,8 +416,13 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
     unsigned acceptedIteration=curretIterN;
     const auto restore=[&] {checkpoint.restore();curretIterN=acceptedIteration;};
     std::vector<const NodeVariable*> monitored;
-    for(const auto& node:optimization::adaptiveVoltageNodes)
-        if(node.circuitId==fullCircuitID) monitored.push_back(&CircuitStorage::limitNode(fullCircuitID,node.id));
+    std::vector<std::pair<const NodeVariable*,double>> absolute;
+    for(const auto& node:optimization::adaptiveVoltageNodes) {
+        if(node.circuitId!=fullCircuitID)continue;
+        const auto* v=&CircuitStorage::limitNode(fullCircuitID,node.id);
+        if(node.absoluteLimit>0.)absolute.emplace_back(v,node.absoluteLimit);
+        else monitored.push_back(v);
+    }
     const rvt target=runData.isDT?SimControl::timeStepStop.getValueDC()+runData.fTauDtT:runData.fTauDtT;
     rvt acceptedTime=SimControl::timeStepStop.getValueDC();
     if(!std::isfinite(target)||target<=acceptedTime)throw hmgExcept("ADAPTIVE_VOLTAGE","Target time must be finite and later than accepted time");
@@ -420,8 +431,9 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
     while(acceptedTime<target) {
         const bool countLimit=control.maximumIntermediateSteps && intermediate>=control.maximumIntermediateSteps;
         if(countLimit)step=target-acceptedTime;
-        std::vector<rvt> previous;previous.reserve(monitored.size());
+        std::vector<rvt> previous;previous.reserve(monitored.size()+absolute.size());
         for(const auto* node:monitored)previous.push_back(node->getAcceptedValueDC());
+        for(const auto& v:absolute)previous.push_back(v.first->getAcceptedValueDC());
         while(true) {
             step=std::min(step,target-acceptedTime);
             const rvt candidate=acceptedTime+step;
@@ -433,12 +445,17 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
             SimControl::stepError.setValueDC(rvt0);
             bool nonconverged=false;
             try {
-                try { runTimeStep(); }
+                try {
+                    if(!absolute.empty() && step>control.minimumStep && !countLimit)
+                        runRelativeDC(true,0,true);
+                    else runTimeStep();
+                }
                 catch(const ConvergenceFailure& error) {
+                    if(countLimit && !absolute.empty())throw;
                     if(step>control.minimumStep) {
                         restore();++optimization::adaptiveRejectedSteps;
                         std::cout<<"ADAPTIVE_VOLTAGE: rejected nonconverged t="<<trialEnd<<" dt="<<step<<" s\n";
-                        step=std::max(control.minimumStep,step/2);continue;
+                        step=std::max(control.minimumStep,step/(absolute.empty()?2:4));continue;
                     }
                     if(!control.acceptNonconverged)throw;
                     // Only a finite, material-valid last iterate is admissible.
@@ -459,12 +476,29 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
                     if(!std::isfinite(change))throw hmgExcept("ADAPTIVE_VOLTAGE","Non-finite monitored voltage");
                     maximumChange=std::max(maximumChange,change);
                 }
+                double ratio=0.;
+                for(size_t i=0;i<absolute.size();++i) {
+                    const auto [node,limit]=absolute[i];
+                    const double delta=std::abs(node->getAcceptedValueDC()-previous[monitored.size()+i]);
+                    if(!std::isfinite(delta))throw hmgExcept("ADAPTIVE_DELTA","Non-finite monitored state");
+                    ratio=std::max(ratio,delta/limit);
+                }
+                if(ratio>1.) {
+                    if(step<=control.minimumStep || countLimit)
+                        throw hmgExcept("ADAPTIVE_DELTA","State limit exceeded (ratio=%g) at %s",ratio,
+                            countLimit?"intermediate-step limit":"minimum step");
+                    restore();++optimization::adaptiveRejectedSteps;
+                    std::cout<<"ADAPTIVE_DELTA: rejected ratio="<<ratio<<" dt="<<step<<" s\n";
+                    step=std::max(control.minimumStep,step*std::clamp(.8/ratio,.125,.5));
+                    continue;
+                }
                 const bool tooLarge=maximumChange>control.relativeLimit;
                 if(tooLarge && step>control.minimumStep && !countLimit) {
                     restore();++optimization::adaptiveRejectedSteps;
                     std::cout<<"ADAPTIVE_VOLTAGE: rejected change="<<maximumChange<<" dt="<<step<<" s\n";
                     step=control.minimumStep;continue;
                 }
+                if(!absolute.empty())std::cout<<"ADAPTIVE_DELTA: ratio="<<ratio<<"\n";
                 acceptedTime=SimControl::timeStepStop.getValueDC();
                 if(tooLarge) {
                     ++optimization::adaptiveForcedSteps;
@@ -482,7 +516,13 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
                     }
                 }
                 checkpoint.capture();acceptedIteration=curretIterN;
-                step=std::min(target-acceptedTime,step*8);
+                // Keep the relative-only schedule unchanged. After a limited
+                // state change, leave headroom and avoid repeated overshoots.
+                if(absolute.empty())step=std::min(target-acceptedTime,step*8);
+                else {
+                    const double growth=std::clamp(.8/std::max(.1,ratio),.8,4.);
+                    step=std::min(target-acceptedTime,std::max(control.minimumStep,step*growth));
+                }
                 break;
             } catch(...) {restore();throw;}
         }
