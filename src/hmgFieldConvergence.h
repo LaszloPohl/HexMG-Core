@@ -1,6 +1,8 @@
 #pragma once
 #include "hmgCircuitNode.hpp"
+#include "hmgFieldMeasurement.h"
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -18,7 +20,6 @@ class FieldCheck {
     };
     struct Probe {
         size_t positive, negative;
-        double absolute;
     };
     struct Maximum {
         double scale = 0, change = 0, storage = 0;
@@ -26,7 +27,11 @@ class FieldCheck {
     };
     std::vector<Member> members;
     std::vector<Probe> probes;
+    std::vector<Measurement> measurements;
     std::vector<Maximum> maxima;
+    const optimization::FieldProbe* worstMeasurement = nullptr;
+    MeasurementError worstReading;
+    double measurementLimit = 0.;
     static constexpr size_t none = std::numeric_limits<size_t>::max();
 
     static double ratio(double error, double signal, double relative, double absolute = 0) {
@@ -59,7 +64,10 @@ public:
         for (auto node : nodes) members.push_back({node,0,optimization::convergenceDefault.reference});
         const auto index = [&](const optimization::FieldNode& item) {
             const auto node = resolve(item);
-            return size_t(std::lower_bound(nodes.begin(), nodes.end(), node, std::less<NodeVariable*>{}) - nodes.begin());
+            const auto pos = std::lower_bound(nodes.begin(), nodes.end(), node, std::less<NodeVariable*>{});
+            if (pos==nodes.end() || *pos!=node)
+                throw hmgExcept("convergence", "Unsolved field node %s", item.node.c_str());
+            return size_t(pos - nodes.begin());
         };
         std::vector<bool> used(nodes.size());
         for (const auto& option : optimization::fieldNodes) {
@@ -72,14 +80,15 @@ public:
                 groups.emplace(option.group,groups.size()).first->second;
         }
         maxima.resize(groups.size());
-        for (const auto& probe : optimization::fieldProbes) {
-            if (probe.positive.circuitId != circuit) continue;
+        measurements = bindMeasurements(circuit,[&](const optimization::FieldProbe& probe, size_t first) {
             const size_t a = index(probe.positive);
             const size_t b = probe.negative.node == "-" ? none : index(probe.negative);
             if (a == b || members[a].group == none || (b != none && members[a].group != members[b].group))
                 throw hmgExcept("convergence", "Expected distinct solved potentials of one field in FIELD_PROBE");
-            probes.push_back({a,b,probe.absolute});
-        }
+            if (first < probes.size() && members[probes[first].positive].group!=members[a].group)
+                throw hmgExcept("convergence", "Expected one field in measurement %s", probe.series.c_str());
+            probes.push_back({a,b});
+        });
     }
 
     // A bound on each potential can also be used for a protected difference.
@@ -91,16 +100,54 @@ public:
             if (group != none)
                 largest = std::max(largest,ratio(estimate.bound(i),maxima[group].scale,relative));
         }
-        for (const auto& probe : probes) {
+        const auto bound = [&](size_t i) {
+            const auto& probe = probes[i];
             const auto& member = members[probe.positive];
             const double b = probe.negative == none ? member.reference :
                 members[probe.negative].node->getValueDC();
             const double signal = member.node->getValueDC() - b;
             const double limit = estimate.bound(probe.positive)
                 + (probe.negative == none ? 0. : estimate.bound(probe.negative));
-            largest = std::max(largest,ratio(limit,signal,relative,probe.absolute));
+            // The terms are nonnegative bounds. Even opposite signal
+            // directions cannot cancel uncertainty in a protected average.
+            return Reading{signal,limit};
+        };
+        for (const auto& m : measurements) {
+            const auto v = m.evaluate(bound);
+            largest = std::max(largest,ratio(v.correction,v.scale,relative,m.option().absolute));
         }
         return largest;
+    }
+
+private:
+    template<class Read>
+    double measurementError(double relative, const Read& read) {
+        worstMeasurement = nullptr;
+        for (const auto& m : measurements) {
+            const auto v = m.evaluate(read);
+            const double absolute = m.option().absolute;
+            storedError = std::max(storedError,ratio(v.storage,v.scale,relative,absolute));
+            correctionError = std::max(correctionError,ratio(v.correction,v.scale,relative,absolute));
+            const double error = ratio(v.correction+v.storage,v.scale,relative,absolute);
+            if (!worstMeasurement || error > probeError) {
+                worstMeasurement = &m.option();
+                worstReading = v;
+                measurementLimit = std::max(absolute,relative*v.scale);
+                probeError = error;
+            }
+        }
+        return std::max(fieldError,probeError);
+    }
+public:
+    void reportMeasurement() const {
+        if (!worstMeasurement) return;
+        const auto& item = *worstMeasurement;
+        if (item.series.empty() && probeError <= 1.) return;
+        std::printf("FIELD measurement %s %s %s samples=%zu scale=%.17g limit=%.17g correction=%.17g storage=%.17g\n",
+            item.positive.circuit.c_str(),item.series.empty() ? item.positive.node.c_str() :
+                item.aggregation==optimization::FieldAggregation::Average ? "average" : "profile",
+            item.series.empty() ? item.negative.node.c_str() : item.series.c_str(),worstReading.seen,
+            worstReading.scale,measurementLimit,worstReading.correction,worstReading.storage);
     }
 
     // Complex amplitudes are perturbations about the operating point. In
@@ -111,7 +158,7 @@ public:
                 node.getValue0AC(),node.getVAC(),node.getValueAC());
         };
         std::fill(maxima.begin(),maxima.end(),Maximum{});
-        fieldError = probeError = storedError = fieldStorage = 0;
+        fieldError = probeError = storedError = correctionError = fieldStorage = 0;
         bool active = false;
         for (const auto& member : members) {
             const auto& node = *member.node;
@@ -131,20 +178,18 @@ public:
             fieldError = std::max(fieldError,ratio(m.change+m.storage,m.scale,relative));
             fieldStorage = std::max(fieldStorage,ratio(m.storage,m.scale,relative));
         }
-        for (const auto& probe : probes) {
+        return measurementError(relative,[&](size_t i) {
+            const auto& probe = probes[i];
             const auto& a = *members[probe.positive].node;
             const auto* b = probe.negative == none ? nullptr : members[probe.negative].node;
             if (a.convergenceRole != NodeVariable::ConvergenceRole::Potential ||
                 (b && b->convergenceRole != NodeVariable::ConvergenceRole::Potential))
                 throw hmgExcept("convergence","FIELD_PROBE cannot target an auxiliary current");
             const cplx tail = pending(a) - (b ? pending(*b) : cplx0);
-            const cplx signal = (a.getValueAC() - (b ? b->getValueAC() : cplx0)) + tail;
+            const cplx signal = a.getValueAC() - (b ? b->getValueAC() : cplx0);
             const cplx step = a.getVAC() - (b ? b->getVAC() : cplx0);
-            const double scale = std::abs(signal);
-            probeError = std::max(probeError,ratio(std::abs(step)+std::abs(tail),scale,relative,probe.absolute));
-            storedError = std::max(storedError,ratio(std::abs(tail),scale,relative,probe.absolute));
-        }
-        return std::max(fieldError,probeError);
+            return Reading{signal,step,cplx0,tail};
+        });
     }
 
     // On the finest MG level compare the two ends of a whole V-cycle.
@@ -192,7 +237,8 @@ public:
             correctionError = std::max(correctionError, ratio(m.change, m.scale, relative));
             fieldError = std::max(fieldError, ratio(m.change + m.storage, m.scale, relative));
         }
-        for (const auto& probe : probes) {
+        return measurementError(relative,[&](size_t i) {
+            const auto& probe = probes[i];
             const auto& member = members[probe.positive];
             const auto& a = *member.node;
             const auto* b = probe.negative == none ? nullptr : members[probe.negative].node;
@@ -205,13 +251,8 @@ public:
             // A small difference between two large numbers may be impossible
             // to resolve even when their individual corrections are tiny.
             const double remainder = previous ? 0. : pendingTail(a) - (b ? pendingTail(*b) : 0.);
-            const double signal = after + remainder;
-            const double error = std::max(std::abs(step), std::abs(after - before));
-            storedError = std::max(storedError, ratio(std::abs(remainder), signal, relative, probe.absolute));
-            correctionError = std::max(correctionError, ratio(error, signal, relative, probe.absolute));
-            probeError = std::max(probeError, ratio(error + std::abs(remainder), signal, relative, probe.absolute));
-        }
-        return std::max(fieldError, probeError);
+            return Reading{after,step,after-before,remainder};
+        });
     }
 };
 }

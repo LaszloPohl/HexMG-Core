@@ -161,7 +161,17 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
     // Backtrack adaptive steps and FIELD updates. Preserve legacy and fixed counts.
     // Scales are frozen at the previous iterate, so growth of the physical
     // current cannot disguise a growing residual during the search.
-    const bool backtrack=fieldMode || (timeStep && !requestedIterations && std::any_of(
+    // A fixed G/R/I circuit is linear. Its first complete solve establishes
+    // the local current scales. The previous (often zero) scales can turn
+    // last-bit cancellation in the first solution into an apparent increase
+    // of the merit function and damp away even an exact linear correction.
+    auto& circuit = *storage.fullCircuitInstances[fullCircuitID].component;
+    bool linear = fieldMode && circuit.hasFixedSweepTopology();
+    if (linear) circuit.visitDCElements([&](ComponentBase& element) {
+        if (linear && !dynamic_cast<ComponentConstR*>(&element) && !dynamic_cast<ComponentConstI*>(&element))
+            linear = false;
+    });
+    const bool backtrack=fieldMode ? !linear : (timeStep && !requestedIterations && std::any_of(
         optimization::adaptiveVoltage.begin(),optimization::adaptiveVoltage.end(),
         [&](const auto& control){return control.circuitId==fullCircuitID;}));
     TimeState iterationCheckpoint;
@@ -259,6 +269,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
             std::cout << "Field iter " << curretIterN << " field=" << fields.fieldError << " probe="
                       << fields.probeError << " balance=" << balanceError << " confirmations=" << confirmations
                       << " storage=" << fields.storedError << " field_storage=" << fields.fieldStorage << std::endl;
+            if (unresolved>=3) fields.reportMeasurement();
             if (unresolved>=3 && fields.fieldStorage>1)
                 throw ConvergenceFailure("convergence","Circuit %u FIELD cannot resolve the requested state in stored potentials (ratio=%g). Use a referenced state.",
                                          fullCircuitID,fields.fieldStorage);
@@ -269,6 +280,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
         std::cout << "Relative iter " << curretIterN << " state=" << stateError << " balance=" << balanceError << std::endl;
         if(!timeStep) bench_now(curretIterN==1 ? "Initial DC residual" : "iteration");
     } while(curretIterN<limit && (requestedIterations || stateError>1 || balanceError>1 || (fieldMode && confirmations<2)));
+    if (fieldMode) fields.reportMeasurement();
     if (fieldMode && confirmations<2 && stateError<=1 && balanceError<=1)
         throw ConvergenceFailure("convergence","Circuit %u lacks two full field corrections in %u updates",fullCircuitID,curretIterN);
     if(!requestedIterations && !(stateError<=1 && balanceError<=1)) {
@@ -655,11 +667,13 @@ void Simulation::runAC() {
             const double balance = refresh();
             confirmed = change <= 1. && balance <= 1. ? confirmed+1 : 0;
             if (confirmed >= 2) {
+                fields.reportMeasurement();
                 std::printf("AC FIELD: steps=%u field=%.9g probe=%.9g balance=%.9g\n",
                     i,fields.fieldError,fields.probeError,balance);
                 break;
             }
             if (i >= (optimization::maxIterations ? optimization::maxIterations : 12)) {
+                fields.reportMeasurement();
                 if (fields.storedError > 1.)
                     throw ConvergenceFailure("convergence","AC FIELD_PROBE cannot resolve the requested difference in stored potentials (ratio=%g)",fields.storedError);
                 throw ConvergenceFailure("convergence","Circuit %u failed AC FIELD checks in %u steps (field=%g, probe=%g, balance=%g)",

@@ -1410,19 +1410,25 @@ void CircuitStorage::checkFieldImage(const Probe& probe, const SimulationToSaveD
     struct Pair {
         const NodeVariable* a;
         const NodeVariable* b;
-        const optimization::FieldProbe* option;
         double reference;
     };
     std::vector<Pair> pairs;
+    std::vector<convergence::Measurement> measurements;
     if (field) {
-        for (const auto& item : optimization::fieldProbes) {
-            if (item.positive.circuitId != circuit) continue;
+        std::unordered_map<const NodeVariable*,double> references;
+        if (!ac && !optimization::fieldProbes.empty()) {
+            for (const auto& item : optimization::fieldNodes)
+                if (item.circuitId == circuit)
+                    references.emplace(&limitNode(circuit,item.id),item.reference);
+        }
+        measurements = convergence::bindMeasurements(circuit,[&](const optimization::FieldProbe& item, size_t) {
             const auto* a = &limitNode(circuit,item.positive.id);
             const auto* b = item.negative.node == "-" ? nullptr : &limitNode(circuit,item.negative.id);
             watched.emplace(a,count);
             if (b) watched.emplace(b,count);
-            pairs.push_back({a,b,&item,ac ? 0. : optimization::convergenceDefault.reference});
-        }
+            const auto it = references.find(a);
+            pairs.push_back({a,b,ac ? 0. : it==references.end() ? optimization::convergenceDefault.reference : it->second});
+        });
     }
     double maximum = 0.;
     size_t index = 0;
@@ -1435,27 +1441,32 @@ void CircuitStorage::checkFieldImage(const Probe& probe, const SimulationToSaveD
             if (it != watched.end()) it->second = i;
         }
     }
-    if (!ac && !pairs.empty()) {
-        for (const auto& profile : optimization::fieldNodes) {
-            if (profile.circuitId != circuit) continue;
-            const auto* a = &limitNode(circuit,profile.id);
-            if (!watched.count(a)) continue;
-            for (auto& pair : pairs) if (!pair.b && pair.a == a) pair.reference = profile.reference;
-        }
-    }
-    size_t checked = 0;
-    for (const auto& pair : pairs) {
+    const auto sample = [&](size_t i) {
+        const auto& pair = pairs[i];
         const auto a = watched.at(pair.a);
         const auto b = pair.b ? watched.at(pair.b) : 0;
-        if (a == count || (pair.b && b == count)) continue;
+        if (a == count || (pair.b && b == count))
+            return convergence::Reading{{},{},{},{},false};
+        const auto signal = value(a) - (pair.b ? value(b) : cplx{pair.reference,0.});
+        const auto loss = (rounded(value(a))-value(a)) - (pair.b ? rounded(value(b))-value(b) : cplx0);
+        return convergence::Reading{signal,loss};
+    };
+    size_t checked = 0;
+    for (const auto& m : measurements) {
+        const auto v = m.evaluate(sample);
+        const auto& item = m.option();
+        if (v.seen < m.size()) {
+            if (v.seen)
+                std::printf("FIELD HXIM partial: %s %s samples=%zu/%zu. Group not checked.\n",
+                    data.fileName.c_str(),item.series.c_str(),v.seen,m.size());
+            continue;
+        }
         ++checked;
-        const auto exact = value(a) - (pair.b ? value(b) : cplx{pair.reference,0.});
-        const auto stored = rounded(value(a)) - (pair.b ? rounded(value(b)) : cplx{pair.reference,0.});
-        const double loss = std::abs(stored-exact);
-        const double limit = std::max(pair.option->absolute,sim.requestedError()*std::abs(exact));
-        if (loss > limit)
+        const double limit = std::max(item.absolute,sim.requestedError()*v.scale);
+        if (v.correction > limit)
             std::printf("FIELD HXIM warning: %s %s %s loss=%.17g limit=%.17g. Use DOUBLE or RAW for this measurement.\n",
-                data.fileName.c_str(),pair.option->positive.node.c_str(),pair.option->negative.node.c_str(),loss,limit);
+                data.fileName.c_str(),item.series.empty() ? item.positive.node.c_str() : "series",
+                item.series.empty() ? item.negative.node.c_str() : item.series.c_str(),v.correction,limit);
     }
     std::printf("FIELD HXIM FLOAT: %s rounding=%.17g sample=%zu protected=%zu\n",
         data.fileName.c_str(),maximum,maximum > 0. ? index+1 : 0,checked);
@@ -3581,6 +3592,7 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             }
             if (iV + 1 == limit || (!requestedCycles && converged)) {
                 if (fieldMode) {
+                    fields.reportMeasurement();
                     if (combine) mix.report();
                     if (passiveRatio >= 0)
                         std::printf("Multigrid passive: bound/limit=%.9g corrections=%u\n", passiveRatio, corrections);

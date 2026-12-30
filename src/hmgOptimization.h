@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <set>
+#include <map>
 #include <cctype>
 #include <iostream>
 #include <sstream>
@@ -48,9 +49,13 @@ struct FieldNode {
     unsigned circuitId = 0;
     DeepInterfaceNodeID id;
 };
+enum class FieldAggregation { Point, Profile, Average };
 struct FieldProbe {
     FieldNode positive, negative; // "-" means the positive field's reference
     double absolute = 0;
+    std::string series;
+    FieldAggregation aggregation = FieldAggregation::Point;
+    double weight = 1.;
 };
 inline std::vector<FieldNode> fieldNodes;
 inline std::vector<FieldProbe> fieldProbes;
@@ -144,9 +149,14 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
     std::set<std::pair<std::string,std::string>> nodeKeys;
     for(const auto& node:nextNodes) nodeKeys.emplace(node.circuit,node.node);
     for(const auto& node:nextFieldNodes) nodeKeys.emplace(node.circuit,node.node);
-    std::set<std::array<std::string,3>> probeKeys;
-    for(const auto& probe:nextProbes)
-        probeKeys.insert({probe.positive.circuit,probe.positive.node,probe.negative.node});
+    std::set<std::array<std::string,4>> probeKeys;
+    std::map<std::pair<std::string,std::string>,std::pair<FieldAggregation,double>> series;
+    for (const auto& probe : nextProbes) {
+        probeKeys.insert({probe.positive.circuit,probe.series,probe.positive.node,probe.negative.node});
+        if (!probe.series.empty())
+            series.emplace(std::make_pair(probe.positive.circuit,probe.series),
+                std::make_pair(probe.aggregation,probe.absolute));
+    }
     std::set<std::array<std::string,3>> limitKeys;
     for(const auto& limit:nextLimits)limitKeys.insert({limit.circuit,limit.anode,limit.cathode});
     std::set<std::pair<std::string,std::string>> adaptiveNodeKeys;
@@ -181,8 +191,9 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
             const auto parsed = std::from_chars(t[1].data(), t[1].data() + t[1].size(), nextMax);
             if (parsed.ec != std::errc{} || parsed.ptr != t[1].data() + t[1].size() || nextMax == 0) fail();
             seenMax = true;
-        } else if (t.size()==5 && ((t[0]=="CONVERGENCE" && t[1]=="FIELD") ||
-                                  t[0]=="FIELD_NODE" || t[0]=="FIELD_PROBE")) {
+        } else if ((t.size()==5 && ((t[0]=="CONVERGENCE" && t[1]=="FIELD") ||
+                                    t[0]=="FIELD_NODE" || t[0]=="FIELD_PROBE")) ||
+                   (t.size()==6 && t[0]=="FIELD_PROFILE") || (t.size()==7 && t[0]=="FIELD_AVERAGE")) {
             const auto number = [&](size_t i) {
                 double v = 0;
                 const auto end = t[i].data()+t[i].size();
@@ -201,8 +212,21 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
                 if (!nodeKeys.emplace(t[1],t[2]).second) fail();
                 nextFieldNodes.push_back({t[1],t[2],t[3],number(4),0,{}});
             } else {
-                if (t[2]==t[3] || !probeKeys.insert({t[1],t[2],t[3]}).second || number(4)<0) fail();
-                nextProbes.push_back({{t[1],t[2],{},0,0,{}},{t[1],t[3],{},0,0,{}},number(4)});
+                const auto kind = t[0]=="FIELD_PROBE" ? FieldAggregation::Point :
+                    (t[0]=="FIELD_PROFILE" ? FieldAggregation::Profile : FieldAggregation::Average);
+                const size_t a = kind==FieldAggregation::Point ? 2 : 3;
+                const auto name = a==2 ? std::string{} : t[2];
+                const auto weight = kind==FieldAggregation::Average ? number(5) : 1.;
+                const auto absolute = number(t.size()-1);
+                if (t[a]==t[a+1] || !probeKeys.insert({t[1],name,t[a],t[a+1]}).second ||
+                    weight<=0 || absolute<0 || t[a]=="-") fail();
+                if (a==3) {
+                    const auto settings = std::make_pair(kind,absolute);
+                    const auto it = series.emplace(std::make_pair(t[1],name),settings).first;
+                    if (name.empty() || name=="-" || it->second!=settings) fail();
+                }
+                nextProbes.push_back({{t[1],t[a],{},0,0,{}},{t[1],t[a+1],{},0,0,{}},
+                    absolute,name,kind,weight});
             }
         } else if ((t.size() == 5 && t[0] == "CONVERGENCE" && t[1] == "RELATIVE") ||
                    (t.size() == 6 && t[0] == "CONVERGENCE_NODE")) {

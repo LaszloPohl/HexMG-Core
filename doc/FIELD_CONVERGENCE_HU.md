@@ -119,3 +119,24 @@ Ha a modellben mindkét korlát szerepel, a következő lépés becslését a ke
 A [20 célpróba](../tests/adaptive_delta_runtime.py) egy 1 Ω-os és 1 F-os párhuzamos RC-tagot is tartalmaz. Az első másodpercben 1 A a gerjesztés, a következőben nulla. Minden elfogadott lépésre külön kiszámítottuk az új értéket az (u + I·Δt)/(1 + Δt) képlettel, majd a hiszterézisállapotot is. A 21. lépés után a fázishányad 1, a 36. lépés végén 0,34179575. A nagyobb, sikertelen próbák nem hagytak nyomot a mentett megoldásban.
 
 A változás korlátozása önmagában nem becsüli meg az időbeli diszkretizáció hibáját. A két végpont közötti rövid, ugyanoda visszatérő impulzus észrevétlen maradhat. Az ismert gerjesztési töréspontokat továbbra is külön időpontként kell felvenni. Az opcionális blokkot figyelmen kívül hagyó alapsolver számára a szükséges időpontokat közönséges `.RUN` utasításokban kell rögzíteni.
+
+## Egy mérési vonal vagy egy teljes felület védelme
+
+A fenti két hőmérsékletből kétféle mérés készülhet. Kérhetjük az összes pont értékét egy görbéhez. Kérhetjük a teljes érzékelő átlagos melegedését is. A következő négy sort ugyanabban az opcionális blokkban, a korábbi `FIELD_PROBE` sor helyén lehet kipróbálni.
+
+```text
+FIELD_PROFILE C LINE N0 - 0
+FIELD_PROFILE C LINE N1 - 0
+FIELD_AVERAGE C FACE N0 - 1 0
+FIELD_AVERAGE C FACE N1 - 3 0
+```
+
+A LINE két pontja 30 K és 0,1 K melegedést mutat. A görbe legnagyobb abszolút értéke 30 K, ezért 0,0001-es relatív céllal mindkét pontnál legfeljebb 0,003 K korrekció fér bele. Ha a 0,1 K érték önmagában is fontos, a korábbi pontmérési sort a négy sor mellett is meg lehet tartani. Így erre az egy pontra 0,00001 K lesz a szigorúbb cél.
+
+A FACE érzékelő egyik negyedén az első, háromnegyedén a második pont értékét használjuk. Az átlagos melegedés (30 + 3 × 0,1) / 4 = 7,575 K. Ennél a cél 0,0007575 K. A számítás a korrekciókat is előjelesen átlagolja, ezért az ellentétes eltérések kiegyenlíthetik egymást. Az összes pont megbízhatóságához a LINE feltétel is kell. AC-ben a solver a komplex jeleket átlagolja, majd az eredő amplitúdóját veszi. Két azonos amplitúdójú, ellenfázisú jel azonos súllyal nulla átlagot ad.
+
+A sorban az utasítást az áramkör, a mérés neve, az első és a második pont követi. A `-` az első pont saját referenciáját jelenti. Átlagolásnál ezután a pozitív súly, például a pont által képviselt felület következik. A program eloszt a súlyok összegével. Mindkét típusnál az utolsó szám a megengedett abszolút hiba alsó korlátja. Nulla körüli átlaghoz érdemes a fizikailag még fontos legkisebb értéket megadni. Egy néven belül a mérés típusa, a fizikai mező és az abszolút korlát legyen azonos. Egy pontpár egy mérésben egyszer szerepelhet. Többször lefedett részlapok esetén előbb össze kell adni az azonos pontpárok súlyait.
+
+A naplóban a `FIELD measurement` sor a legszigorúbban kihasznált mérés jelét, határát, korrekcióját és tárolási hibáját mutatja. A `FIELD HXIM warning` egy külön lépést ellenőriz. Megmutatja, ha a FLOAT-képbe mentett értékekből már nem állítható elő a mérés a kért pontossággal. Ha a kimenet a mérésnek csak egy részét tartalmazza, a `FIELD HXIM partial` sor jelzi, hány minta volt benne. Ilyenkor a program az egész mérésre nem igazolja a mentés pontosságát.
+
+A [31 célpróba](../tests/field_measurement_runtime.py) között szerepel az a hétcsomópontos hálózat is, ahol az első megoldás kerekítési maradékát a korábbi nulla ágáramokhoz viszonyítva a lépéskeresés túlzottan lerövidítette a korrekciót. Állandó ellenállásokból, vezetésekből és áramforrásokból álló, vezérlő nélküli hálózatban a FIELD most teljes lépést tesz. A helyi mérleget és a két egymást követő korrekciót továbbra is ellenőrzi. Az ellenpéldán a 101 sikertelen frissítés helyett három lépés elég.
