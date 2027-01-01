@@ -179,9 +179,18 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
             !dynamic_cast<Component_Function_Controlled_I_with_const_G*>(&element))
             conduction = false;
     });
-    const bool backtrack=fieldMode ? !linear : (timeStep && !requestedIterations && std::any_of(
+    // Optical power is recomputed by the batch controller outside the
+    // Jacobian. The DC residual of a trial point cannot predict that update.
+    // Keep Newton limits and both final checks, but take the full outer step.
+    const bool opticalDc = !timeStep && !storage.fullCircuitInstances[fullCircuitID].batches.empty();
+    const bool adaptiveStep=timeStep && !requestedIterations && std::any_of(
         optimization::adaptiveVoltage.begin(),optimization::adaptiveVoltage.end(),
-        [&](const auto& control){return control.circuitId==fullCircuitID;}));
+        [&](const auto& control){return control.circuitId==fullCircuitID;});
+    const bool backtrack=fieldMode ? !linear && !opticalDc : adaptiveStep;
+    // At a fixed time step the startup predictor is a block solve, not
+    // a Newton direction. The initial (often zero) heat rates are not
+    // valid weights for it. Search from the first physical iterate.
+    const bool searchPredictor=fieldMode && (!timeStep || adaptiveStep);
     TimeState iterationCheckpoint;
     if (backtrack) {
         storage.fullCircuitInstances[fullCircuitID].component->collectTimeState(iterationCheckpoint);
@@ -218,7 +227,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
         // is tested with the full physical heat, residuals and guards.
         const auto priorLimits = optimization::limitedNewtonSteps;
         bool shortened = false, noDescent = false;
-        const bool search=backtrack && (curretIterN>0 || fieldMode);
+        const bool search=backtrack && (curretIterN>0 || searchPredictor);
         double oldMerit=0;
         if(search){
             for(size_t i=0;i<nodes.size();++i)residualScales[i]={nodes[i]->extension->physicalMagnitude.loadRvt(nodes[i]->isConcurrent),nodes[i]->effectiveConvergenceProfile().balanceAbsolute};

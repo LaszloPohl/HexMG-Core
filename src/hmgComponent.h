@@ -2694,6 +2694,42 @@ public:
 
 
 //***********************************************************************
+// FCI, FCID, FCIM and FCIMD share the two physical terminals.
+// In FIELD mode the accepted potentials may carry a compensation tail.
+// Use the same terminal drop for G, the control function and Joule heat.
+inline rvt controlledVoltageDC(const std::vector<NodeVariable*>& externalNodes) noexcept {
+    rvt voltage = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
+    if (NodeVariable::compensatedIteration)
+        voltage += externalNodes[0]->fieldTailDC() - externalNodes[1]->fieldTailDC();
+    return voltage;
+}
+
+template<class Model>
+inline void controlledValueDC(const Model& model, RealComponent* owner,
+    const std::vector<NodeVariable*>& externalNodes, std::vector<rvt>& workField,
+    std::vector<ComponentAndControllerBase*>& functionComponentParams) noexcept {
+    const auto& load = model.functionSources.load;
+    auto* params = functionComponentParams.empty() ? nullptr : functionComponentParams.data();
+    if (NodeVariable::compensatedIteration) {
+        const auto low = externalNodes[0]->fieldTailDC() - externalNodes[1]->fieldTailDC();
+        if (low != 0.) {
+            uns slot[2] = {};
+            for (const auto& instruction : load)
+                if (instruction.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue &&
+                    instruction.nodeOrVarIndex < 2)
+                    slot[instruction.nodeOrVarIndex] = model.indexField[instruction.functionParamIndex];
+            if (slot[0] && slot[1]) {
+                if (auto* custom = dynamic_cast<const HmgF_CustomFunction*>(model.controlFunction)) {
+                    custom->evaluateWithDifference(model.indexField.data(), workField.data(), owner,
+                                                   params, slot[0], slot[1], low);
+                    return;
+                }
+            }
+        }
+    }
+    model.controlFunction->evaluate(model.indexField.data(), workField.data(), owner, LineDescription(), params);
+}
+
 class Component_Function_Controlled_I_with_const_G final : public RealComponent {
 //***********************************************************************
     friend class HmgF_Load_ControlledI_Node_StepStart;
@@ -2751,10 +2787,7 @@ public:
     //***********************************************************************
         if (isDC) {
             crvt G = pars[0].get();
-            rvt voltage = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
-            if (NodeVariable::compensatedIteration)
-                voltage += externalNodes[0]->fieldTailDC() - externalNodes[1]->fieldTailDC();
-            crvt IG = G * voltage;
+            crvt IG = G * controlledVoltageDC(externalNodes);
             crvt Ifull = componentValue.getValueDC() - IG;
             componentCurrent.setValueDC(-Ifull);
             externalNodes[0]->addPhysicalCurrentDC(Ifull);
@@ -2807,26 +2840,7 @@ public:
                     break;
             }
         }
-        auto* params = functionComponentParams.empty() ? nullptr : functionComponentParams.data();
-        if (NodeVariable::compensatedIteration) {
-            const auto low = externalNodes[0]->fieldTailDC() - externalNodes[1]->fieldTailDC();
-            if (low != 0.) {
-                uns slot[2] = {};
-                for (const auto& instruction : load)
-                    if (instruction.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue &&
-                        instruction.nodeOrVarIndex < 2)
-                        slot[instruction.nodeOrVarIndex] = model.indexField[instruction.functionParamIndex];
-                if (slot[0] && slot[1]) {
-                    if (auto* custom = dynamic_cast<const HmgF_CustomFunction*>(model.controlFunction)) {
-                        custom->evaluateWithDifference(model.indexField.data(), workField.data(), this,
-                                                       params, slot[0], slot[1], low);
-                        componentValue.setValueDC(workField[0]);
-                        return;
-                    }
-                }
-            }
-        }
-        model.controlFunction->evaluate(model.indexField.data(), workField.data(), this, LineDescription(), params);
+        controlledValueDC(model, this, externalNodes, workField, functionComponentParams);
         componentValue.setValueDC(workField[0]);
         // printf("** Value = %g **\n", workField[0]);
     }
@@ -2971,7 +2985,7 @@ public:
     //***********************************************************************
         if (isDC) {
             crvt G = pars[1].get();
-            rvt V = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
+            rvt V = controlledVoltageDC(externalNodes);
             crvt IG = G * V;
             crvt Ifull = componentValue.getValueDC() - IG; // R or G components: I sign is opposite !
             componentCurrent.setValueDC(-Ifull);
@@ -3038,7 +3052,7 @@ public:
                     break;
             }
         }
-        model.controlFunction->evaluate(&model.indexField[0], &workField[0], this, LineDescription(), functionComponentParams.size() == 0 ? nullptr : &functionComponentParams.front());
+        controlledValueDC(model, this, externalNodes, workField, functionComponentParams);
         componentValue.setValueDC(workField[0]);
         // printf("** Value = %g **\n", workField[0]);
     }
@@ -3216,7 +3230,7 @@ public:
     //***********************************************************************
         if (isDC) {
             crvt G = pars[0].get();
-            crvt IG = G * (externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC());
+            crvt IG = G * controlledVoltageDC(externalNodes);
             crvt Ifull = componentValue.getValueDC() - IG;
             componentCurrent.setValueDC(-Ifull);
             externalNodes[0]->addPhysicalCurrentDC(Ifull);
@@ -3273,7 +3287,7 @@ public:
                     break;
             }
         }
-        model.controlFunction->evaluate(&model.indexField[0], &workField[0], this, LineDescription(), functionComponentParams.size() == 0 ? nullptr : &functionComponentParams.front());
+        controlledValueDC(model, this, externalNodes, workField, functionComponentParams);
         componentValue.setValueDC(workField[0]);
         // printf("** Value = %g **\n", workField[0]);
     }
@@ -3444,7 +3458,7 @@ public:
     //***********************************************************************
         if (isDC) {
             crvt G = pars[1].get();
-            rvt V = externalNodes[0]->getValueDC() - externalNodes[1]->getValueDC();
+            rvt V = controlledVoltageDC(externalNodes);
             crvt IG = G * V;
             crvt Ifull = componentValue.getValueDC() - IG; // R or G components: I sign is opposite !
             componentCurrent.setValueDC(-Ifull);
@@ -3516,7 +3530,7 @@ public:
                     break;
             }
         }
-        model.controlFunction->evaluate(&model.indexField[0], &workField[0], this, LineDescription(), functionComponentParams.size() == 0 ? nullptr : &functionComponentParams.front());
+        controlledValueDC(model, this, externalNodes, workField, functionComponentParams);
         componentValue.setValueDC(workField[0]);
         // printf("** Value = %g **\n", workField[0]);
     }

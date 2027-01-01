@@ -166,3 +166,17 @@ A durvább rácsról visszaadott korrekció kerekítési hibája a távoli, majd
 Passzív hálózaton a teljes energiából becsült hibahatár a gyengén csatolt mérőhelyen túl nagy lehet. Ha csak ez tartja fel a leállást, a solver csomópontonként szűkíti a becslést. Összeadja a helyi maradék abszolút értékét és a szomszédok hibakorlátait a megfelelő vezetésekkel szorozva, majd a vezetésösszeggel oszt. A föld hibája nulla. Legfeljebb 16 menet fut, és minden ponton megmarad az addigi kisebb korlát. Ez az ellenőrzés pozitív vezetéseket és független áramforrásokat feltételez.
 
 A hárompontos próba első csomópontjának feszültsége körülbelül 0,27 V. A második és a harmadik jele 10⁻¹⁵ V alatti. A mérőhely nélküli és a két külön védett változatban az analitikus megoldás adja az összehasonlítást.
+
+## Kis kapocsfeszültség nagy közös potenciál mellett
+
+Ha 75 V-on egy 10⁹ S vezetésen 16 mA folyik, a két végpont között 16 pV esik. A két külön tárolt potenciál kivonása ekkor már az áram szempontjából fontos számjegyeket veszít. A FIELD iterációban az FCI, FCIM, FCID és FCIMD ugyanazt a kompenzált kapocsfeszültséget használja az állandó vezetéshez, a vezérlőfüggvény két kapocspotenciált közvetlenül kivonó műveletéhez, a mért áramhoz és a disszipációhoz. Egy felhasználói függvény tetszőleges közbenső kifejezése ettől még nem lesz nagy pontosságú.
+
+A [96 próbában](../tests/controlled_field_runtime.py) azonos kapocsáramból számoltam a várt feszültséget és a két hőcsomópont melegedését. Az összvezetés 0, 25 vagy 100 százalékát adta az állandó tag, a többit a vezérlőfüggvény. Mindkét bekötési irány, mindkét áramirány és mindkét közös potenciál szerepelt. A korábbi változat 36 esetben megállt az árammérlegnél, a javított mind a 96-ot teljesítette.
+
+## Optikai visszacsatolás és időlépések
+
+A tömbösített optikai kontroller a teljes külső iteráció során frissíti a cellák teljesítményét. A Newton-mátrixból hiányzik ennek a változásnak a deriváltja. A CoB példában a próbalépésre számolt mérleg emiatt ismételten az eredeti lépés körülbelül egymilliomodát választotta. FIELD módban, ilyen kontroller mellett a DC-megoldás most az egész külső lépést végrehajtja. A komponensek saját lépéskorlátja, az árammérleg és a két egymást követő megerősítés megmarad.
+
+Rögzített hosszúságú időlépés első becslésekor a korábbi hőáram akár nulla is lehet. Ekkor a blokkos első becslést a solver egészben veszi át. A második korrekciótól ismét kipróbálhat rövidebb lépéseket. Az adaptív időlépés korábbi csillapítása változatlan. Az első becslés önmagában nem fejezheti be az iterációt.
+
+Az ellenőrzésben a GUI-n keresztül öt-öt optikai futás készült hagyományos és mezőhöz viszonyított feltétellel. A 306 kimeneti szám legnagyobb abszolút eltérése 5,56·10⁻¹⁷ alatt maradt. A numerikus értékek különböző fizikai mennyiségekhez tartoznak.
