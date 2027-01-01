@@ -42,6 +42,7 @@ class MultigridSweep {
     };
     std::vector<Port> redPorts, blackPorts;
     bool nonlinear = false;
+    bool stream = false;
 
     bool preparePorts(ComponentSubCircuit& grid, const std::unordered_map<NodeVariable*,size_t>& index) {
         bool eligible = true;
@@ -94,7 +95,10 @@ class MultigridSweep {
         if (black > nodes.size() || nodes.empty()) return false;
         // A flat nonlinear level updates every unknown together. Selecting
         // active rows adds an indirect access without avoiding derivatives.
-        if (SimControl::nNonlinComponents && black == nodes.size()) return false;
+        if (SimControl::nNonlinComponents && black == nodes.size()) {
+            stream = grid.canStreamFlatDC();
+            return stream;
+        }
         for (size_t i = 0; i < black; ++i)
             if (nodes[i] != grid.getInternalNode(i)) return false;
         std::unordered_map<NodeVariable*,size_t> index;
@@ -229,7 +233,8 @@ public:
                 double fieldScale) {
         // A directed transfer is not a symmetric matrix. The conjugate
         // gradient correction must never be attempted on this level.
-        if (!active || !inputs.empty()) return false;
+        // A flat device sweep stores no matrix rows to refine.
+        if (!active || stream || !inputs.empty()) return false;
         // Coarse correction can leave roundoff far from a source, where
         // the local state is nearly zero. Permit a correction trial there
         // too. Acceptance still requires the original physical balances.
@@ -329,6 +334,11 @@ public:
         }
         if (!active) {
             grid.relaxDC(n,weight,finalStep);
+            return;
+        }
+        if (stream) {
+            for (unsigned j = 0; j < n; ++j)
+                grid.streamFlatDC(finalStep && j+1 == n ? 1. : weight);
             return;
         }
         if (nonlinear) {

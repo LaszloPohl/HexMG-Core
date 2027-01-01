@@ -524,3 +524,11 @@ A kézi változattal **41 sikeres eset** a várt eredmény. A megelőző változ
 A korábbi [két- és háromszintes próba](../tests/multigrid_feedback_runtime.py) is szükséges, mert a kétcsomópontos kapcsolásban nincs helyi átviteli sablon. A kézi ellenőrzőpéldányban 224 értékellenőrzésből a legnagyobb eltérés 5,48·10⁻¹² volt. A [külön átviteli próba](../tests/multigrid_runtime.py) hat kapcsolása és a C++ lépéspróba 140 ellenőrzése is sikerült.
 
 A `doc/personal notes/mgproba.hmg` hálózatán mind a 24 külső és a 16 belső pontot kiolvastam. A közvetlen háromlépéses DC-érték a legmelegebb vizsgált ponton 90,541404229 °C, az automatikus multigridé 90,541404091 °C. A 40 pont legnagyobb eltérése 1,39·10⁻⁷ K alatt maradt. Ez a régi, sokat simító két ciklussal is pontos példa volt. A hibát az ellenkező irányban gerjesztett két pont mutatja ki.
+
+## Egyszintű alkatrészlista bejárása elektrotermikus simításkor
+
+A FIELD multigrid egy szintjén, ha a csomópontok mind a fekete csoportba tartoznak, az összes potenciál változatlan marad az utolsó alkatrész áramának kiszámításáig. A simító kihasználhatja ezt. Egyszer végigjárja a csomópontokat, törli az átlót és betölti a jobb oldalt. Ezután minden alkatrésznél egymás után értékeli ki az állapotot, az átló hozzájárulását és az áramot. A csoport megoldása továbbra is az összes alkatrész után következik.
+
+A gyorsítás az állandó ellenállást, az áramforrást és a más alkatrészek paramétereit közvetlenül nem használó FCI és FCID elemeket engedi meg. A függvényellenőrzés, külső áramok, kontrollerek, kikapcsolt ágak, belső csomópontok és más alkatrészek megtartják a szokásos kiértékelést. Az ág nem állít össze szimmetrikus mátrixot, ezért a lineáris végkorrekció sem fut rajta.
+
+A multigrid_flat_field_runtime.py két és három szinten, két előjellel és eltérő hőfoktényezőkkel ellenőrzi a megismételt MG-futást és az ezt követő közvetlen DC-számítást. A 14 112, 25 970 és 44 982 cellás lemezeken a két változat ugyanazt a kimeneti képet és ciklusszámot adta, mindkét futási sorrendben. A legnagyobb modellen egy ciklus ideje 1,46–1,49 s-ról 1,05–1,11 s-ra változott. A normál prioritású Windows-próba alatt más vizsgálatok is futottak.

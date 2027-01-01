@@ -4563,6 +4563,38 @@ public:
     }
     //***********************  DC Multigrid Functions  **********************
     void solveDC(); // d0 += f0 kell!
+    // During a flat relaxation all potentials stay fixed until the black
+    // update. No device in this path can inspect another device's results.
+    bool canStreamFlatDC() const {
+        if (function_guard::enabled || !externalCurrents.empty() ||
+            isContainedComponentWithInternalNode || !controllers.empty()) return false;
+        for (const auto& ptr : components) {
+            const auto* part = ptr.get();
+            if (!part->isEnabled) return false;
+            if (dynamic_cast<const ComponentConstR*>(part) || dynamic_cast<const ComponentConstI*>(part)) continue;
+            if (dynamic_cast<const Component_Function_Controlled_I_with_const_GD*>(part)) {
+                if (!static_cast<const Model_Function_Controlled_I_with_const_GD&>(part->getModel()).functionComponentParams.empty())
+                    return false;
+            } else if (dynamic_cast<const Component_Function_Controlled_I_with_const_G*>(part)) {
+                if (!static_cast<const Model_Function_Controlled_I_with_const_G&>(part->getModel()).functionComponentParams.empty())
+                    return false;
+            } else return false;
+        }
+        return true;
+    }
+    void streamFlatDC(rvt weight) {
+        for (uns i = 0; i < nInternalNodesAndVars; ++i) {
+            auto& node = internalNodesAndVars[i];
+            node.deleteYiiDC();
+            node.loadFtoDDC();
+        }
+        for (auto& part : components) {
+            part->calculateValueDC();
+            part->calculateYiiDC();
+            part->calculateCurrent(true);
+        }
+        GaussSeidelBlack(true, weight);
+    }
     bool hasFixedSweepTopology() const {
         if (!controllers.empty() || getModel().getN_O_Nodes()) return false;
         for (const auto& comp : components) {

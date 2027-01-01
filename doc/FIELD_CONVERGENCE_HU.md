@@ -211,3 +211,11 @@ A két végpontot a modell ugyanabban a paraméterkiosztásban azonosítja mindk
 A [hatcellás próba](../tests/electrode_field_runtime.py) két rétegben három-három cellát helyez egymás mellé. A feszültségkülönbség 1 V. A két középső cella és a közös lap potenciálja a szimmetria miatt 0,5 V. A két cella hőmérséklete eltérhet. A felmelegedés megváltoztatja az ellenállásokat, a közös lapon az áram mégis zérus. Ezen a ponton a kis hiba el tudta téríteni az egész Newton-lépést.
 
 Két polaritás, három érintkezési szélesség, három hőfoktényező és két abszolút mérlegküszöb 36 külön bemenetet ad. A szigorúbb 10⁻²⁵-ös határ célzott numerikus terhelés. A korábbi változatban a 36 futás közül 12 megakadt. A módosítás után mind a 36 lefutott. A teszt a mentett 19 ismeretlenből újraszámolja a villamos és a termikus csomóponti mérleget, az energiaegyenleget és a polaritáscsere hatását is. A mérlegfeltételt a solver a mentett double értékeknél nagyobb belső pontossággal ellenőrzi.
+
+## A hideg, árammal táplált ellenállás első lépése
+
+Nulla kezdőpotenciálnál egy ellenállás Joule-hője is nulla. A kezdeti termikus mérleg minden tagja eltűnhet. Az első villamos megoldás után már van hőforrás. A Newton-lépés hosszának keresése közben a régi nulla mérleghez tartozó abszolút küszöb olyan erősen büntette ezt a hőt, hogy az áramforrás feszültsége gyakorlatilag nem tudott elindulni. A 0,25 V-os mintában a program 101 korrekció után még mindig 0,281 A körüli hibával állt meg.
+
+Az első DC-korrekció előtt megjelöljük azokat a sorokat, amelyekben a beérkező áramok nagysága és az előjeles maradék is pontosan nulla. A javasolt teljes lépésből ezekhez egyetlen keresési skálát veszünk át, amely minden rövidített próbán változatlan. A régi nulla maradék súlyozott értéke így is nulla. Sem a helyi árammérleg feltétele, sem a melegedés és a potenciál hibahatára nem változik. A már gerjesztett sorok és az időtartomány változatlanul működnek.
+
+A multigrid_flat_field_runtime.py tesztben a melegedés 1 K. A vezetőképesség 1 + α·θ, az áramforrás I = U·(1 + α), az alapra menő hővezetés U²·(1 + α). Így a Joule-hő és a távozó hő pontosan egyenlő a megadott U és θ mellett. A közvetlen, a többszintű és az ismételt megoldás mind a 72 ellenőrzött értéke 10⁻⁸-on belül volt.

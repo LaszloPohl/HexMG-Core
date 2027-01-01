@@ -199,6 +199,7 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
     }
     std::vector<std::pair<double,double>> residualScales;
     if(backtrack)residualScales.resize(nodes.size());
+    std::vector<unsigned char> quietAtStart;
     const auto merit=[&] {
         double sum=0;
         for(size_t i=0;i<nodes.size();++i){
@@ -232,6 +233,11 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
         if(search){
             for(size_t i=0;i<nodes.size();++i)residualScales[i]={nodes[i]->extension->physicalMagnitude.loadRvt(nodes[i]->isConcurrent),nodes[i]->effectiveConvergenceProfile().balanceAbsolute};
             if (conduction) fields.scaleSearch(residualScales);
+            else if (fieldMode && !timeStep && !curretIterN) {
+                quietAtStart.resize(nodes.size());
+                for (size_t i=0; i<nodes.size(); ++i)
+                    quietAtStart[i] = residualScales[i].first==0. && nodes[i]->getDDC()==0.;
+            }
             oldMerit=merit();
         }
         {
@@ -254,6 +260,16 @@ void Simulation::runRelativeDC(bool timeStep, uns requestedIterations, bool canR
         // all zero, so filling its missing scale leaves oldMerit unchanged.
         if (search && conduction && curretIterN==1)
             fields.scaleSearch(residualScales,true);
+        // Current-driven Joule heat first appears after the initial
+        // electrical solve. A previously idle thermal row has neither a
+        // scale nor a defect. Freeze its first physical scale for every
+        // trial on this line. Never change the convergence checks.
+        if (curretIterN==1 && !quietAtStart.empty()) {
+            for (size_t i=0; i<nodes.size(); ++i) {
+                if (quietAtStart[i])
+                    residualScales[i].first=nodes[i]->extension->physicalMagnitude.loadRvt(nodes[i]->isConcurrent);
+            }
+        }
         if(search && balanceError>1 && merit()>oldMerit){
             double bestMerit=merit(),bestFactor=1;
             for(unsigned trial=1;trial<=(fieldMode ? 20u : 8u);++trial){
