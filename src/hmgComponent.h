@@ -2708,23 +2708,13 @@ template<class Model>
 inline void controlledValueDC(const Model& model, RealComponent* owner,
     const std::vector<NodeVariable*>& externalNodes, std::vector<rvt>& workField,
     std::vector<ComponentAndControllerBase*>& functionComponentParams) noexcept {
-    const auto& load = model.functionSources.load;
     auto* params = functionComponentParams.empty() ? nullptr : functionComponentParams.data();
     if (NodeVariable::compensatedIteration) {
-        const auto low = externalNodes[0]->fieldTailDC() - externalNodes[1]->fieldTailDC();
-        if (low != 0.) {
-            uns slot[2] = {};
-            for (const auto& instruction : load)
-                if (instruction.nodeOrVarType == NodeConnectionInstructions::sExternalNodeValue &&
-                    instruction.nodeOrVarIndex < 2)
-                    slot[instruction.nodeOrVarIndex] = model.indexField[instruction.functionParamIndex];
-            if (slot[0] && slot[1]) {
-                if (auto* custom = dynamic_cast<const HmgF_CustomFunction*>(model.controlFunction)) {
-                    custom->evaluateWithDifference(model.indexField.data(), workField.data(), owner,
-                                                   params, slot[0], slot[1], low);
-                    return;
-                }
-            }
+        const auto drop = model.nodeToFunctionParam.drop(model.indexField.data(), externalNodes);
+        if (drop.low != 0.) {
+            model.controlFunction->evaluateWithDifference(model.indexField.data(), workField.data(), owner,
+                                                        params, drop.first, drop.second, drop.low);
+            return;
         }
     }
     model.controlFunction->evaluate(model.indexField.data(), workField.data(), owner, LineDescription(), params);
@@ -2853,7 +2843,7 @@ public:
             return rvt0;
         const Model_Function_Controlled_I_with_const_G& model = static_cast<const Model_Function_Controlled_I_with_const_G&>(*pModel);
         rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
-            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_G*>(this),
+            &model.indexField[0], &workField[0], externalNodes, const_cast<Component_Function_Controlled_I_with_const_G*>(this),
             functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //dFv_per_dUi = 0;
         if (dFv_per_dUi > gmax)
@@ -3075,7 +3065,7 @@ public:
         crvt ig = componentValue.getValueDC();
         const Model_Function_Controlled_I_with_const_GD& model = static_cast<const Model_Function_Controlled_I_with_const_GD&>(*pModel);
         rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
-            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GD*>(this),
+            &model.indexField[0], &workField[0], externalNodes, const_cast<Component_Function_Controlled_I_with_const_GD*>(this),
             functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //printf("[%u %u] dFv_per_dUi = %g\n", y, x, dFv_per_dUi);
         //dFv_per_dUi = 0;
@@ -3301,7 +3291,7 @@ public:
 
         const Model_Function_Controlled_I_with_const_GM& model = static_cast<const Model_Function_Controlled_I_with_const_GM&>(*pModel);
         rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
-            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GM*>(this),
+            &model.indexField[0], &workField[0], externalNodes, const_cast<Component_Function_Controlled_I_with_const_GM*>(this),
             functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //dFv_per_dUi = 0;
         if (dFv_per_dUi > gmax)
@@ -3553,7 +3543,7 @@ public:
         crvt ig = componentValue.getValueDC();
         const Model_Function_Controlled_I_with_const_GMD& model = static_cast<const Model_Function_Controlled_I_with_const_GMD&>(*pModel);
         rvt dFv_per_dUi = model.nodeToFunctionParam.derivative(x, *model.controlFunction,
-            &model.indexField[0], &workField[0], const_cast<Component_Function_Controlled_I_with_const_GMD*>(this),
+            &model.indexField[0], &workField[0], externalNodes, const_cast<Component_Function_Controlled_I_with_const_GMD*>(this),
             functionComponentParams.empty() ? nullptr : const_cast<ComponentAndControllerBase**>(&functionComponentParams.front()));
         //printf("[%u %u] dFv_per_dUi = %g\n", y, x, dFv_per_dUi);
         //dFv_per_dUi = 0;

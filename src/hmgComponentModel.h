@@ -349,13 +349,23 @@ public:
         first[nNodes] = static_cast<uns>(param.size());
     }
 
+    HmgFunction::TerminalDrop drop(cuns* index, const std::vector<NodeVariable*>& nodes) const noexcept {
+        if (first.size() < 3 || first[0] == first[1] || first[1] == first[2]) return {};
+        const uns a = index[param[first[1]-1]], b = index[param[first[2]-1]];
+        if (!a || !b) return {};
+        return {a, b, nodes[0]->fieldTailDC() - nodes[1]->fieldTailDC()};
+    }
+
     rvt derivative(uns x, const HmgFunction& function, cuns* index, crvt* workField,
+            const std::vector<NodeVariable*>& nodes,
             ComponentAndControllerBase* owner, ComponentAndControllerBase** pComponentParams) const noexcept {
         if (first.empty() || x >= first.size() - 1 || first[x] == first[x + 1])
             return rvt0;
         cuns i = first[x];
+        const bool compensated = NodeVariable::compensatedIteration;
+        const auto correction = compensated ? drop(index, nodes) : HmgFunction::TerminalDrop{};
         return function.devive(index, workField, owner, param[i], LineDescription(), pComponentParams,
-            &param[i] + 1, first[x + 1] - i - 1);
+            &param[i] + 1, first[x + 1] - i - 1, compensated ? &correction : nullptr);
     }
 };
 

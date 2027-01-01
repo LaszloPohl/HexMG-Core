@@ -118,10 +118,18 @@ public:
     // owner is Component_Function_Controlled_I_with_const_G or Controller
     // return: true if the caller function must be exit (ifr instruction), false: every other cases
     //***********************************************************************
+    struct TerminalDrop {
+        uns first = 0, second = 0;
+        rvt low = 0.;
+    };
+    virtual int evaluateWithDifference(cuns* index, rvt* work, ComponentAndControllerBase* owner,
+        ComponentAndControllerBase** params, uns, uns, rvt) const noexcept {
+        return evaluate(index, work, owner, LineDescription(), params);
+    }
     inline static bool refineDerivativeAC = false;
     rvt devive(cuns* index, crvt* cworkField, [[maybe_unused]] ComponentAndControllerBase* owner, cuns variableIndex, [[maybe_unused]] const LineDescription& line,
         [[maybe_unused]] ComponentAndControllerBase** pComponentParams,
-        cuns* moreIndices = nullptr, uns nMore = 0)const noexcept {
+        cuns* moreIndices = nullptr, uns nMore = 0, const TerminalDrop* drop = nullptr)const noexcept {
     //***********************************************************************
         // A supplied derivative is a partial with respect to one argument.
         // Sum all partials if any one of these arguments has an analytic rule.
@@ -130,9 +138,9 @@ public:
                 return p >= 2 && p - 2 < analyticDerivatives.size() && analyticDerivatives[p - 2].function;
             };
             if (analytic(variableIndex) || std::any_of(moreIndices, moreIndices + nMore, analytic)) {
-                rvt sum = devive(index, cworkField, owner, variableIndex, line, pComponentParams);
+                rvt sum = devive(index, cworkField, owner, variableIndex, line, pComponentParams, nullptr, 0, drop);
                 for (uns i = 0; i < nMore; i++)
-                    sum += devive(index, cworkField, owner, moreIndices[i], line, pComponentParams);
+                    sum += devive(index, cworkField, owner, moreIndices[i], line, pComponentParams, nullptr, 0, drop);
                 return sum;
             }
         }
@@ -162,8 +170,18 @@ public:
         for (uns i = 0; i < nMore; i++)
             workField[index[moreIndices[i]]] = var + dx;
         function_guard::DerivativeScope derivativeScope;
-        evaluate(index, workField, owner, line, pComponentParams);
-        rvt ret1 = (workField[index[0]] - value) / dx;
+        // The accepted value includes the low part of the terminal
+        // difference. Omission from a perturbed value adds low / dx to
+        // even an unrelated thermal derivative of an electrical current.
+        const auto evaluateSample = [&] {
+            if (drop && drop->low != 0.)
+                evaluateWithDifference(index, workField, owner, pComponentParams, drop->first, drop->second, drop->low);
+            else
+                evaluate(index, workField, owner, line, pComponentParams);
+        };
+        evaluateSample();
+        const rvt actual = drop ? (var + dx) - var : dx;
+        rvt ret1 = (workField[index[0]] - value) / (actual > 0. ? actual : dx);
         if (refineDerivativeAC && std::isfinite(ret1)) {
             // Keep the right-hand convention, also at a corner. A larger
             // forward difference reduces cancellation. Extrapolate only
@@ -180,7 +198,7 @@ public:
                 workField[index[variableIndex]] = sample;
                 for (uns i = 0; i < nMore; ++i) workField[index[moreIndices[i]]] = sample;
                 workField[index[0]] = value;
-                evaluate(index,workField,owner,line,pComponentParams);
+                evaluateSample();
                 const rvt other = (workField[index[0]]-value)/step;
                 const rvt roundoff = eps*(std::abs(value)+std::abs(workField[index[0]]))/h;
                 if (!std::isfinite(other) || std::abs(other-slope) >
@@ -2925,7 +2943,7 @@ public:
     // potential. Only a subtraction between the original two input slots
     // receives that difference. Assigning to either slot invalidates it.
     int evaluateWithDifference(cuns* indexField, rvt* workField, ComponentAndControllerBase* owner,
-            ComponentAndControllerBase** pComponentParams, uns first, uns second, rvt low) const noexcept {
+            ComponentAndControllerBase** pComponentParams, uns first, uns second, rvt low) const noexcept override {
         // Parameters are checked before execution; computed locals/RET on all
         // exits. Synthetic derivative samples are not accepted physical states.
         if(!function_guard::derivativeDepth) {

@@ -201,3 +201,13 @@ A `tests/multigrid_readout_runtime.py` próba kétféle referenciaszint,
 kombinációit hasonlítja közvetlenül felírt kétszer kettes egyenletrendszerhez.
 A 200 eset legnagyobb abszolút eltérése 5,17·10⁻¹¹ alatt volt. Nincs új
 HMG-kulcsszó vagy új pontossági feltétel.
+
+## Numerikus derivált kis ágáramnál
+
+Az optimalizált solverben a FIELD a kerekítés miatt elvesző feszültségrészt a vezérelt áramforrás két fő kivezetése közötti különbséghez hozzáadja. Ezt az elfogadott állapoton és a deriválthoz szükséges, kissé megváltoztatott bemeneten egyaránt meg kell tenni. Ha csak az első értékben van benne a korrekció, a két áram különbségéből képzett meredekség hibája a perturbációval osztva felerősödik. Akkor is hibás villamos meredekséget kaphatunk, amikor éppen a hőmérsékletet változtatjuk.
+
+A két végpontot a modell ugyanabban a paraméterkiosztásban azonosítja mindkét kiértékeléshez. A numerikus különbséget a ténylegesen ábrázolható bemeneti lépéssel osztjuk. Az analitikus derivált, az elfogadás két egymás utáni ellenőrzése és az előírt csomóponti mérlegküszöb változatlan. Az új feltétel az optimalizált változat saját FIELD számábrázolásához tartozik.
+
+A [hatcellás próba](../tests/electrode_field_runtime.py) két rétegben három-három cellát helyez egymás mellé. A feszültségkülönbség 1 V. A két középső cella és a közös lap potenciálja a szimmetria miatt 0,5 V. A két cella hőmérséklete eltérhet. A felmelegedés megváltoztatja az ellenállásokat, a közös lapon az áram mégis zérus. Ezen a ponton a kis hiba el tudta téríteni az egész Newton-lépést.
+
+Két polaritás, három érintkezési szélesség, három hőfoktényező és két abszolút mérlegküszöb 36 külön bemenetet ad. A szigorúbb 10⁻²⁵-ös határ célzott numerikus terhelés. A korábbi változatban a 36 futás közül 12 megakadt. A módosítás után mind a 36 lefutott. A teszt a mentett 19 ismeretlenből újraszámolja a villamos és a termikus csomóponti mérleget, az energiaegyenleget és a polaritáscsere hatását is. A mérlegfeltételt a solver a mentett double értékeknél nagyobb belső pontossággal ellenőrzi.
