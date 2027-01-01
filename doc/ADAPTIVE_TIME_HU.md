@@ -57,3 +57,15 @@ megjelölése akkor is megmarad, ha a kialakult csatornakép fizikailag hihető.
 A sikertelen relatív konvergencia naplója a legnagyobb állapotváltozás
 csomópontját, régi/új értékét és referenciaértékét is kiírja. A mérleghiba
 külön szerepel; egyik küszöbe sem változott.
+
+## A darabszámkorlát elérése konvergenciahiba esetén
+
+A 2027. január 1-jei javítás a relatív feszültségváltozás alapján működő időléptetést érinti. A darabszám az elfogadott köztes időpontokat számolja két kért végpont között. A sikertelen próbák nem fogyasztják a keretet. A 0 továbbra is korlátlan számú köztes időpontot enged.
+
+Például egy kapacitást az egységnyi lineáris vezetéssel és köbös árammal párhuzamosan 5 A-rel táplálunk. A feszültség kezdetben nulla. A kért végpont 1 s, az iterációs korlát 3, a legkisebb megengedett lépés 1 µs. A [futtatható próba](../tests/adaptive_limit_runtime.py) az elfogadott időpontokon külön felezéssel oldja meg az egyenletet.
+
+    (u − u_előző) / Δt + u + u³ = 5
+
+Az első elfogadott időpont 0,0625 s. Ha csak egy köztes állapot engedélyezett, a következő próbának már az 1 s végpontot kell elérnie. A régi változat a sikertelen iteráció után ismét felezett, és összesen kilenc köztes ponttal ért célba. A javított változat ilyenkor az elért korlátot és az eredeti konvergenciahibát jelzi. A legutóbbi elfogadott állapotot visszaállítja. Az ACCEPT_LAST továbbra is csak a minimumlépéshez tartozó engedmény. A korlát elérése nem engedélyezi nagyobb, sikertelen lépés elfogadását.
+
+A javítás az optimalizált solver opcionális vezérlésére vonatkozik. A közönséges TIMESTEP parancs, az alapsolver és a fájlformátum változatlan.

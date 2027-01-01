@@ -510,6 +510,13 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
                     else runTimeStep();
                 }
                 catch(const ConvergenceFailure& error) {
+                    // The final attempt cannot be split again once the requested
+                    // number of intermediate states has been committed. ACCEPT_LAST
+                    // remains restricted to steps at or below minimumStep.
+                    if(countLimit && step>control.minimumStep)
+                        throw ConvergenceFailure("ADAPTIVE_VOLTAGE",
+                            "Intermediate-step limit of %u reached before %g s. Cannot retry: %s",
+                            control.maximumIntermediateSteps,target,error.what());
                     if(countLimit && !absolute.empty())throw;
                     if(step>control.minimumStep) {
                         restore();++optimization::adaptiveRejectedSteps;
