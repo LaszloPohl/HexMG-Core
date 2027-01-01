@@ -60,9 +60,6 @@ public:
     double fieldError = 0, probeError = 0, storedError = 0, correctionError = 0, fieldStorage = 0;
     template<class Resolve>
     void prepare(unsigned circuit, const std::vector<NodeVariable*>& nodes, const Resolve& resolve) {
-        std::map<std::string,size_t> groups{{"DEFAULT",0}};
-        members.reserve(nodes.size());
-        for (auto node : nodes) members.push_back({node,0,optimization::convergenceDefault.reference});
         const auto index = [&](const optimization::FieldNode& item) {
             const auto node = resolve(item);
             const auto pos = std::lower_bound(nodes.begin(), nodes.end(), node, std::less<NodeVariable*>{});
@@ -70,6 +67,14 @@ public:
                 throw hmgExcept("convergence", "Unsolved field node %s", item.node.c_str());
             return size_t(pos - nodes.begin());
         };
+        prepareIndexed(circuit,nodes,index);
+    }
+
+    template<class Index>
+    void prepareIndexed(unsigned circuit, const std::vector<NodeVariable*>& nodes, const Index& index) {
+        std::map<std::string,size_t> groups{{"DEFAULT",0}};
+        members.reserve(nodes.size());
+        for (auto node : nodes) members.push_back({node,0,optimization::convergenceDefault.reference});
         std::vector<bool> used(nodes.size());
         for (const auto& option : optimization::fieldNodes) {
             if (option.circuitId != circuit) continue;

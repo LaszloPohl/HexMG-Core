@@ -3389,14 +3389,24 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             destGrid.collectConvergenceNodes(nodes);
             if (fieldMode) {
                 const auto circuit = destLevel.indexFineFullCircuit;
-                std::sort(nodes.begin(), nodes.end(), std::less<NodeVariable*>{});
-                nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
-                for (auto* node : nodes) node->convergenceProfile.reset();
+                // Keep circuit order for the reductions in mixing, tangent
+                // refinement and the passive error bound. Heap addresses vary
+                // across runs. Repeated ports refer to a single unknown.
+                std::unordered_map<const NodeVariable*,size_t> index;
+                index.reserve(nodes.size());
+                size_t count = 0;
+                for (auto* node : nodes) {
+                    if (!index.emplace(node,count).second) continue;
+                    nodes[count++] = node;
+                    node->convergenceProfile.reset();
+                }
+                nodes.resize(count);
                 const auto resolve = [&](const auto& option) {
-                    auto* node = const_cast<NodeVariable*>(&CircuitStorage::limitNode(circuit, option.id));
-                    if (!std::binary_search(nodes.begin(), nodes.end(), node, std::less<NodeVariable*>{}))
+                    const auto* node = &CircuitStorage::limitNode(circuit, option.id);
+                    const auto pos = index.find(node);
+                    if (pos == index.end())
                         throw hmgExcept("convergence", "Unsolved fine-grid node: %s", option.node.c_str());
-                    return node;
+                    return pos->second;
                 };
                 for (const auto& level : levels) {
                     for (const auto& item : optimization::fieldNodes)
@@ -3406,7 +3416,7 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
                         if (probe.positive.circuitId == level.indexCoarseFullCircuit)
                             throw hmgExcept("convergence", "FIELD_PROBE must target the finest grid");
                 }
-                fields.prepare(circuit, nodes, resolve);
+                fields.prepareIndexed(circuit, nodes, resolve);
                 for (const auto* node : nodes) previous.push_back(node->getValueDC());
             } else {
                 previous.reserve(nodes.size());

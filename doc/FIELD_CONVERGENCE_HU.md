@@ -219,3 +219,11 @@ Nulla kezdőpotenciálnál egy ellenállás Joule-hője is nulla. A kezdeti term
 Az első DC-korrekció előtt megjelöljük azokat a sorokat, amelyekben a beérkező áramok nagysága és az előjeles maradék is pontosan nulla. A javasolt teljes lépésből ezekhez egyetlen keresési skálát veszünk át, amely minden rövidített próbán változatlan. A régi nulla maradék súlyozott értéke így is nulla. Sem a helyi árammérleg feltétele, sem a melegedés és a potenciál hibahatára nem változik. A már gerjesztett sorok és az időtartomány változatlanul működnek.
 
 A multigrid_flat_field_runtime.py tesztben a melegedés 1 K. A vezetőképesség 1 + α·θ, az áramforrás I = U·(1 + α), az alapra menő hővezetés U²·(1 + α). Így a Joule-hő és a távozó hő pontosan egyenlő a megadott U és θ mellett. A közvetlen, a többszintű és az ismételt megoldás mind a 72 ellenőrzött értéke 10⁻⁸-on belül volt.
+
+## A multigrid ismételhetősége
+
+A legfinomabb szinten a FIELD módszer a csomópontok többször szereplő címeit kiszűri. A korábbi változat növekvő cím szerint rendezte az ismeretleneket. Az MG_EXTRAPOLATION módszer ebben a sorrendben adta össze a legkisebb négyzetes feladat skalárszorzatait. Két indításnál eltérhet a lefoglalt memóriaterületek egymáshoz viszonyított helye. Emiatt az összeadás kerekítése is változhatott.
+
+Most az áramkör bejárásakor az első előfordulás helye határozza meg a sorrendet. A mutatókból épített indexben csak keresünk. A mérési pontok és a külön beállított csomópontok ugyanazt a sorszámot kapják, mint a korrekció összetevői. A közvetlen DC-számításban megmaradt a korábbi keresés.
+
+A GUI többszintű lemezpróbájának 1. feladatán (23 × 17 × 7 cella, felületi mérésekkel) 40 szöveges és 40 bináris indításban a korábbi 16204ff változat három különböző képsorozatot adott. A két összevetett munkapont legnagyobb eltérése 4,44·10⁻¹⁶ K volt. Az új sorrenddel a 80 kimenet bitenként egyezett. A 16 modell, háromféle hálózat és kétféle analízis mind a 96 HMG–HMGB párján egyeztek a HXIM- és mérési fájlok. Az egyezés erre a fordításra és gépre vonatkozik.
