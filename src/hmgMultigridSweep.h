@@ -22,6 +22,10 @@ class MultigridSweep {
     };
     std::vector<Row> rows;
     std::vector<Term> terms;
+    // A one-way GYR is a voltage-controlled current source. Store its
+    // differential input, not a pre-evaluated current from the last sweep.
+    struct Input { size_t plus, minus; };
+    std::vector<Input> inputs;
     std::vector<double> voltage, rhs, delta;
     size_t black = 0;
     bool attempted = false;
@@ -121,6 +125,24 @@ class MultigridSweep {
         };
         grid.visitDCElements([&](ComponentBase& element) {
             if (!eligible) return;
+            if (!tangent && dynamic_cast<ComponentGirator*>(&element)) {
+                const double gain = -element.getYDC(0,2);
+                if (element.getYDC(2,0) != 0. || !std::isfinite(gain)) {
+                    // A reciprocal gyrator keeps the generic relaxation.
+                    eligible = false;
+                    return;
+                }
+                const auto a = id(element.getNode(0)), b = id(element.getNode(1));
+                const auto pos = id(element.getNode(2)), neg = id(element.getNode(3));
+                if (!eligible || !gain || a == b || pos == neg) return;
+                // The high indices below "source" encode input pairs.
+                // Neither the drive nor its return creates a reverse term.
+                inputs.push_back({pos,neg});
+                const auto tag = source-inputs.size();
+                if (a<count.size()) { edges.push_back({a,tag,gain,0.}); ++count[a]; }
+                if (b<count.size()) { edges.push_back({b,tag,-gain,0.}); ++count[b]; }
+                return;
+            }
             const bool resistor = dynamic_cast<ComponentConstR*>(&element) != nullptr;
             const bool branch = tangent && element.getModel().getN_ExternalNodes() == 2 &&
                                 dynamic_cast<Component_Function_Controlled_I_with_const_G*>(&element);
@@ -169,18 +191,34 @@ class MultigridSweep {
         rhs.resize(nodes.size());
         return true;
     }
-    void apply(size_t first, size_t last, double weight) {
+    template<bool driven>
+    void sweepRows(size_t first, size_t last, double weight) {
         size_t j = first ? rows[first-1].end : 0;
         for (size_t i = first; i < last; ++i) {
             double d = rhs[i];
             for (; j < rows[i].end; ++j) {
                 const auto t = terms[j];
-                if (t.neighbour == source) d += t.coefficient;
-                else d += t.coefficient * (voltage[t.neighbour] - voltage[i]);
+                if (t.neighbour == source) {
+                    d += t.coefficient;
+                    continue;
+                }
+                if constexpr (driven) {
+                    if (t.neighbour >= voltage.size()) {
+                        const auto pair = inputs[source-t.neighbour-1];
+                        d += t.coefficient * (voltage[pair.plus] - voltage[pair.minus]);
+                        continue;
+                    }
+                }
+                d += t.coefficient * (voltage[t.neighbour] - voltage[i]);
             }
             delta[i] = rows[i].diagonal ? weight * (d / rows[i].diagonal) : 0.;
         }
         for (size_t i = first; i < last; ++i) voltage[i] += delta[i];
+    }
+
+    void apply(size_t first, size_t last, double weight) {
+        if (inputs.empty()) sweepRows<false>(first,last,weight);
+        else sweepRows<true>(first,last,weight);
     }
 
 public:
@@ -189,7 +227,9 @@ public:
     // during the sweeps. Fixed rails have zero correction.
     bool refine(ComponentSubCircuit& grid, const std::vector<NodeVariable*>& nodes, double relative,
                 double fieldScale) {
-        if (!active) return false;
+        // A directed transfer is not a symmetric matrix. The conjugate
+        // gradient correction must never be attempted on this level.
+        if (!active || !inputs.empty()) return false;
         // Coarse correction can leave roundoff far from a source, where
         // the local state is nearly zero. Permit a correction trial there
         // too. Acceptance still requires the original physical balances.

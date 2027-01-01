@@ -180,3 +180,24 @@ A tömbösített optikai kontroller a teljes külső iteráció során frissíti
 Rögzített hosszúságú időlépés első becslésekor a korábbi hőáram akár nulla is lehet. Ekkor a blokkos első becslést a solver egészben veszi át. A második korrekciótól ismét kipróbálhat rövidebb lépéseket. Az adaptív időlépés korábbi csillapítása változatlan. Az első becslés önmagában nem fejezheti be az iterációt.
 
 Az ellenőrzésben a GUI-n keresztül öt-öt optikai futás készült hagyományos és mezőhöz viszonyított feltétellel. A 306 kimeneti szám legnagyobb abszolút eltérése 5,56·10⁻¹⁷ alatt maradt. A numerikus értékek különböző fizikai mennyiségekhez tartoznak.
+
+## Egyirányú mérés multigrid-simítás közben
+
+A réteges hővezetési hálózatban egy kimeneti csomópont a két
+cellaközép hőmérsékletének súlyozott összegét tárolhatja. Az egyirányú
+GYR elem úgy vezérli ezt a csomópontot, hogy a mért cellákból nem vesz
+fel áramot. A finom szinten sok százezer ilyen mérés szerepelhet.
+
+Állandó együtthatók mellett az optimalizált solver eltárolja a vezérlő
+csomópontpárt és a szorzót. A sor kiszámításakor minden alkalommal az
+akkor érvényes két feszültség különbségét használja. Az azonos bemenetek
+kioltják egymást. A két kimeneti pontra ellenkező előjellel kerül az áram.
+Mindkét irányban ható GYR esetén a solver a korábbi általános simítást
+végzi. Az egyirányú tagok mátrixa általában aszimmetrikus, ezért az ilyen
+szinten nem indul konjugált gradiensű utókorrekció.
+
+A `tests/multigrid_readout_runtime.py` próba kétféle referenciaszint,
+öt kimeneti és öt bemeneti bekötés, valamint négy együtthatópár
+kombinációit hasonlítja közvetlenül felírt kétszer kettes egyenletrendszerhez.
+A 200 eset legnagyobb abszolút eltérése 5,17·10⁻¹¹ alatt volt. Nincs új
+HMG-kulcsszó vagy új pontossági feltétel.
