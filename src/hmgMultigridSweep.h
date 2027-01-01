@@ -187,14 +187,21 @@ public:
     // Final correction on the finest grid. Solve A*du = physical defect
     // starting at zero. The small du is never added to the large potential
     // during the sweeps. Fixed rails have zero correction.
-    bool refine(ComponentSubCircuit& grid, const std::vector<NodeVariable*>& nodes, double relative) {
+    bool refine(ComponentSubCircuit& grid, const std::vector<NodeVariable*>& nodes, double relative,
+                double fieldScale) {
         if (!active) return false;
+        // Coarse correction can leave roundoff far from a source, where
+        // the local state is nearly zero. Permit a correction trial there
+        // too. Acceptance still requires the original physical balances.
+        const auto scale = [fieldScale](const NodeVariable& node) {
+            return (std::max)(std::abs(node.getValue0DC()),fieldScale);
+        };
         if (nonlinear) {
             bool needed = false;
             for (const auto* node : nodes) {
                 if (node->relativeBalanceError(relative) <= 1.) continue;
                 if (std::abs(node->getDDC()) > 64.*std::numeric_limits<double>::epsilon()*
-                    std::abs(node->getYiiDC()*node->getValue0DC())) return false;
+                    std::abs(node->getYiiDC())*scale(*node)) return false;
                 needed = true;
             }
             if (!needed) return false;
@@ -202,7 +209,7 @@ public:
             for (size_t i=0; i<nodes.size(); ++i) index.emplace(nodes[i],i);
             MultigridSweep tangent;
             tangent.active = tangent.makeRows(grid,nodes,index,true);
-            return tangent.refine(grid,nodes,relative);
+            return tangent.refine(grid,nodes,relative,fieldScale);
         }
         std::vector<size_t> subset;
         bool needed = false;
@@ -211,7 +218,7 @@ public:
             const auto& node = *row.node;
             if (!(row.diagonal > 0.) || node.getVDC() != 0.) return false;
             const double resolution = 64.*std::numeric_limits<double>::epsilon()
-                                      *std::abs(node.getValue0DC())*row.diagonal;
+                                      *scale(node)*row.diagonal;
             const auto profile = node.effectiveConvergenceProfile();
             const auto magnitude = node.extension->physicalMagnitude.loadRvt(node.isConcurrent);
             const double limit = std::fma(relative,magnitude,profile.balanceAbsolute);
@@ -265,7 +272,7 @@ public:
         for (size_t i : subset)
             if (!std::isfinite(correction[i]) ||
                 std::abs(correction[i]) > 8192.*std::numeric_limits<double>::epsilon()*
-                                         std::abs(rows[i].node->getValue0DC())) return false;
+                                         scale(*rows[i].node)) return false;
         for (size_t i = 0; i < rows.size(); ++i) {
             auto& node = *rows[i].node;
             node.extension->fieldTail = 0.;

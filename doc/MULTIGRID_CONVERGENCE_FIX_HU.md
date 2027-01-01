@@ -2,7 +2,7 @@
 
 ## Mit kap a felhasználó?
 
-A régi modellben maradhat a `.RUN MG DC INITIAL` sor. A solver minden teljes V-ciklus után ellenőrzi a finom rácson kapott állapotot. Ha akár egyetlen ismeretlen egyenletének hibája túl nagy, vagy az állapot még érdemben változik, új ciklust kezd. A szokásos futás sikeres befejezésekor mindkét feltétel teljesül. Ha 100 ciklus kevés, hibaüzenetet ad a legrosszabb helyi mérlegről, és nem lép tovább az eredményt mentő utasításra.
+A régi modellben maradhat a `.RUN MG DC INITIAL` sor. A solver minden teljes V-ciklus után ellenőrzi a finom rácson kapott állapotot. Ha akár egyetlen ismeretlen egyenletének hibája túl nagy, vagy az állapot még érdemben változik, új ciklust kezd. Az automatikus futás akkor áll meg, ha két egymást követő ciklus végén mindkét feltétel teljesül. Ha 100 ciklus kevés, hibaüzenetet ad a legrosszabb helyi mérlegről, és nem lép tovább az eredményt mentő utasításra.
 
 | Mit írjak a modellbe? | Mit jelent? |
 |---|---|
@@ -28,7 +28,7 @@ U0 = 1 / 2,00001 V = 0,4999975000125 V
 
 A két pont átlaga nulla, ezért az egyetlen durva csomópont nem érzékeli az eltérésüket. A régi két ciklus után mindössze 0,0196 V adódott. A solver kiszámított egy maradékot, de az értéke nem befolyásolta a leállást. A két pont külön-külön körülbelül 0,961 A-rel sértette meg a csomóponti törvényt. A két hiba előjeles összege közben végig nulla volt.
 
-Az új ellenőrzés mindkét csomópontot külön vizsgálja. A példában 12 ciklus után ad eredményt. A kísérő próba a két vezetést és a gerjesztést egyszerre skálázza 10⁻¹⁵ és 10¹⁵ között. Így a helyes feszültség nem változik. Egy előre megadott, amperben kifejezett hibahatár a legkisebb áram mellett indokolatlanul könnyen teljesülne.
+Az új ellenőrzés mindkét csomópontot külön vizsgálja. A példában 13 ciklus után ad eredményt. A kísérő próba a két vezetést és a gerjesztést egyszerre skálázza 10⁻¹⁵ és 10¹⁵ között. Így a helyes feszültség nem változik. Egy előre megadott, amperben kifejezett hibahatár a legkisebb áram mellett indokolatlanul könnyen teljesülne.
 
 Külön ellenpélda az induláshoz ideiglenesen megkétszerezett vezetés. Itt mindkét föld felé mutató vezetés 1 S. A közös ág az induláskor 2 S, utána 1 S. Korábban a `_C_CURR_ITER` végig nullát láthatott, így 1/5 V-hoz tartott a megoldás. A javított változatban a durva kezdőérték kiszámításakor nulla az iteráció száma. Az első V-ciklustól kezdve a végleges képlet érvényesül, ezért az eredmény 1/3 V.
 
@@ -277,7 +277,8 @@ A `destGrid.calculateValueDC()` és a `destGrid.deleteD(true)` marad. Az utánuk
                 previous[i] = u;
             }
             const rvt error = (std::max)(maxChange / err, maxBalance);
-            const bool converged = error <= 1.;
+            confirmations = error <= 1. ? confirmations + 1 : 0;
+            const bool converged = confirmations >= 2;
             // A coarse correction can leave short waves on the finest grid.
             // Increase only its post-smoothing if eight cycles do not remove
             // a decade of error and the state is still changing. When only
@@ -384,6 +385,7 @@ Cseréld a ciklus fejlécét és a `truncationError` inicializálását. Az isme
         }
         uns post = nPostSmoothings;
         rvt lastError = std::numeric_limits<rvt>::infinity();
+        uns confirmations = 0;
         for (uns iV = 0; iV < limit; iV++) {
             // Iteration zero is reserved for initialization laws.
             curretIterN = iV + 1;
@@ -505,15 +507,16 @@ Másold a [kétcsomópontos próbát](../tests/multigrid_convergence_runtime.py)
 python .\multigrid_convergence_runtime.py --solver .\hexmg.exe --output .\proba-mg --manual
 ```
 
-A kézi változattal **40 sikeres eset** a várt eredmény. A megelőző változattal a hiba bemutatására a `--manual` helyett használd a `--previous` kapcsolót és egy másik célmappát. Az optimalizált solverben egy további próba a `MAX_ITERATIONS` felülírást ellenőrzi.
+A kézi változattal **41 sikeres eset** a várt eredmény. A megelőző változattal a hiba bemutatására a `--manual` helyett használd a `--previous` kapcsolót és egy másik célmappát. Az optimalizált solverben egy további próba a `MAX_ITERATIONS` felülírást ellenőrzi.
 
 | Vizsgálat | Várt eredmény |
 |---|---|
-| 20 kapcsolás eltérő vezetésekkel és gerjesztéssel | A próbában a legnagyobb helyi áramhiba a gerjesztés 2,33·10⁻¹⁰ része alatt maradt. |
+| 20 kapcsolás eltérő vezetésekkel és gerjesztéssel | A próbában a legnagyobb helyi áramhiba a gerjesztés 3,66·10⁻¹¹ része alatt maradt. |
 | Változatlan vezetések, 10⁻⁶, 10⁻¹², 10⁻¹⁶ és 10⁻¹⁹ A | Mindkét feszültség relatív hibája 3·10⁻⁹ alatt marad. |
 | Független 1 V-os ág a kisjelű hálózattal közös földsínen | A négy próba mindegyikében 3·10⁻⁹ alatt marad a kisjelű rész relatív hibája. |
-| `ERR=1e-3`, `1e-7` és `1e-12` | 5, 10 és 16 ciklus. A közvetlenül számolt feszültséghiba is csökken. |
+| `ERR=1e-3`, `1e-7` és `1e-12` | 6, 11 és 17 ciklus. A közvetlenül számolt feszültséghiba is csökken. |
 | `ITER` és `ITERS=3` | Egy és három ciklus, a befejezetlen állapot megjelölésével. |
+| Nulla gerjesztés | Két sikeres ciklus az automatikus leállás előtt. |
 | Nulla vagy negatív `ERR`, AC és időbeli kérések | Egyértelmű hiba, új kimenet nélkül. |
 | A föld felé visszatérő ág nélküli példában nettó 1 A beáramlik | A cikluskorlát elérése után hiba, új kimenet nélkül. |
 | A vezérlőfüggvény kizárólag induláskor kétszerezi a vezetést | Az első pont 1/3 V, a második −1/3 V. |

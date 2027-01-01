@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -33,6 +34,7 @@ class PassiveCorrection {
     std::vector<Step> order;
     std::vector<size_t> circuit;
     std::vector<double> path, energy, direction;
+    std::vector<double> local;
     bool supported = true;
     bool initialized = false;
     size_t ground = 0;
@@ -116,6 +118,7 @@ public:
     bool evaluate(ComponentSubCircuit& grid, const std::vector<NodeVariable*>& nodes) {
         if (!initialized) prepare(grid,nodes);
         if (!supported) return false;
+        local.clear();
         std::vector<Sum> residual(ground+1);
         for (const auto& link : links) {
             const double current = link.element->getCurrentDC(0);
@@ -139,7 +142,48 @@ public:
 
     // Cauchy-Schwarz along the path from the terminal to a prescribed rail.
     double bound(size_t i) const {
+        if (!local.empty()) return local[i];
         return std::sqrt(path[i])*std::sqrt(energy[circuit[i]]);
+    }
+
+    // A weak link can join a sensitive probe to a large, distant source.
+    // The global energy bound then transfers far too much uncertainty.
+    // If |e_j| <= b_j, the physical conductance equation implies
+    // |e_i| <= (|residual_i| + sum(g_ij*b_j))/sum(g_ij).
+    // Both bounds remain valid, so retain their minimum. A fixed rail has
+    // no error. This neither changes a potential nor relaxes a tolerance.
+    void tighten() {
+        std::vector<Sum> residual(ground+1), diagonal(ground+1), incoming(ground+1);
+        for (const auto& link : links) {
+            const double value = link.element->getCurrentDC(0);
+            residual[link.a].add(value);
+            residual[link.b].add(-value);
+            diagonal[link.a].add(link.g);
+            diagonal[link.b].add(link.g);
+        }
+        local.resize(ground+1);
+        for (size_t i = 0; i < ground; ++i)
+            local[i] = std::sqrt(path[i])*std::sqrt(energy[circuit[i]]);
+        for (unsigned pass = 0; pass < 16; ++pass) {
+            std::fill(incoming.begin(),incoming.end(),Sum{});
+            for (const auto& link : links) {
+                if (!link.g) break;
+                incoming[link.a].add(link.g*local[link.b]);
+                incoming[link.b].add(link.g*local[link.a]);
+            }
+            bool changed = false;
+            for (size_t i = 0; i < ground; ++i) {
+                const double g = diagonal[i].value();
+                if (!(g>0.) || !std::isfinite(g)) continue;
+                const double candidate = (std::abs(residual[i].value())+incoming[i].value())/g;
+                const double safe = candidate*(1.+16.*std::numeric_limits<double>::epsilon());
+                if (safe >= 0. && safe < local[i]) {
+                    local[i] = safe;
+                    changed = true;
+                }
+            }
+            if (!changed) break;
+        }
     }
 
     // Tree-preconditioned steepest descent, one independent line search per

@@ -56,6 +56,7 @@ class FieldCheck {
         return node.fieldTailDC() + ((a - (sum - b)) + (correction(node) - b));
     }
 public:
+    bool hasMeasurements() const { return !measurements.empty(); }
     double fieldError = 0, probeError = 0, storedError = 0, correctionError = 0, fieldStorage = 0;
     template<class Resolve>
     void prepare(unsigned circuit, const std::vector<NodeVariable*>& nodes, const Resolve& resolve) {
@@ -208,6 +209,16 @@ public:
             const cplx step = a.getVAC() - (b ? b->getVAC() : cplx0);
             return Reading{signal,step,cplx0,tail};
         });
+    }
+
+    // Scale of the preceding full V-cycle. Use a shared scale only if
+    // every unknown belongs to the same physical field. A mixed circuit
+    // must not use a temperature maximum to correct a small voltage.
+    double refinementScale() const {
+        for (const auto& m : maxima)
+            if (m.count == members.size() && std::isfinite(m.scale) && m.change <= 1.e-6*m.scale)
+                return m.scale;
+        return 0.;
     }
 
     // On the finest MG level compare the two ends of a whole V-cycle.

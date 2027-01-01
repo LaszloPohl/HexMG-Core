@@ -137,6 +137,12 @@ def check(exe, root, manual=False, previous=False):
     if not (abs(u[0]-1./3.) < 2.e-9 and abs(u[1]+1./3.) < 2.e-9):
         raise AssertionError(('startup', u))
     count += 1
+    # Even a zero solution must pass two consecutive cycles. Explicit
+    # fixed counts, checked above, retain their requested length.
+    _, log = run(exe, root, 'confirm', pair(drive=0.))
+    if 'cycles=2 ' not in log:
+        raise AssertionError(log)
+    count += 1
     if not manual:
         run(exe, root, 'budget', pair(limit=1), failure='Did not converge in 1 V-cycle')
         count += 1

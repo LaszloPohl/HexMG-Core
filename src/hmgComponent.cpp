@@ -3575,7 +3575,8 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
                         Compensation() { NodeVariable::compensatedIteration = true; }
                         ~Compensation() { NodeVariable::compensatedIteration = saved; }
                     } compensation;
-                    refined = sweeps[iDestLevel].refine(destGrid,nodes,optimization::fieldBalanceRelative);
+                    refined = sweeps[iDestLevel].refine(destGrid,nodes,optimization::fieldBalanceRelative,
+                                                        fields.refinementScale());
                     if (refined) {
                         ++refinements;
                         evaluate(false);
@@ -3630,6 +3631,10 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             if (fieldMode && ((maxChange <= err && maxBalance <= 1.) || (iV+1)%8 == 0)
                     && passive.evaluate(destGrid,nodes)) {
                 passiveRatio = fields.checkBounds(err,passive);
+                if (passiveRatio > 1. && maxChange <= err && maxBalance <= 1. && fields.hasMeasurements()) {
+                    passive.tighten();
+                    passiveRatio = fields.checkBounds(err,passive);
+                }
                 if (passiveRatio > 1.) {
                     maxChange = (std::max)(maxChange, rvt(passiveRatio * err));
                     if (iV+1 < limit) {
@@ -3640,7 +3645,7 @@ void hmgMultigrid::solveDC(rvt err, uns requestedCycles, uns maxCycles) {
             }
             const rvt error = (std::max)(maxChange / err, maxBalance);
             confirmations = error <= 1. ? confirmations + 1 : 0;
-            const bool converged = confirmations >= (fieldMode ? 2u : 1u);
+            const bool converged = confirmations >= 2;
             // A coarse correction can leave short waves on the finest grid.
             // Increase only its post-smoothing if eight cycles do not remove
             // a decade of error and the state is still changing. When only

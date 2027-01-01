@@ -128,6 +128,26 @@ def check(exe, root):
         data = options(unstable).replace('.END OPTIONAL', hint + '.END OPTIONAL')
         run(exe, root, f'diverged{j}', data, failure='invalid balance in cycle')
         total += 1
+    # Weak coupling to two cold nodes. A coarse correction can reinsert
+    # a defect of order eps*max(T) at a near-zero node on every cycle.
+    cold = pair(leak=1.,command=command)
+    cold = cold.replace('.MODEL HI SUBCIRCUIT N=2',
+        '.MODEL HI SUBCIRCUIT N=3\nG12 G N1 N2 .25\nG2 G N2 GND 1')
+    cold = cold.replace('GL G N0 N1 1\nG0 G N0 GND 1','GL G N0 N1 1e-15\nG0 G N0 GND 3.7')
+    cold = cold.replace('I1 I N1 GND DC=-1 DC0=-1','')
+    cold = cold.replace('SRC N0 0.5\nSRC N1 0.5','SRC N0 0.4\nSRC N1 0.3\nSRC N2 0.3')
+    cold = cold.replace('.END LEVEL 1',
+        '.GLOBALPROLONGATION N2\nSRC N0 1\n.END GLOBALPROLONGATION N2\n.END LEVEL 1')
+    factor = 1.e-15/(1.2+1.e-15)
+    exact = 1./(3.7+1.e-15*(1.-factor))
+    for j, hint in enumerate(('', 'FIELD_PROBE FINE N1 - 0', 'FIELD_PROBE FINE N2 - 0')):
+        measured = cold if j!=2 else cold.replace('NODES FINE N0 N1','NODES FINE N0 N2')
+        expected = exact*factor*(.2 if j==2 else 1.)
+        (a,b),log = run(exe,root,f'cold{j}',options(measured,probe=hint))
+        if not (abs(a/exact-1.) < 1.e-11 and abs(b/expected-1.) < 1.e-7 and
+                'confirmations=2' in log):
+            raise AssertionError((a,b,log[-600:]))
+        total += 1
     # A finite iteration request must not be reported as convergence.
     _, log = run(exe, root,'fixed',options(pair(command=command+' ITERS=3')))
     if 'cycles=3 ' not in log or 'fixed count, not converged' not in log:

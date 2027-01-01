@@ -56,7 +56,7 @@ Legyen E = Σ Rₑ Iₑ² ennek az árameloszlásnak a teljesítménye. Az egyen
 
 Túl nagy becslésnél a fa feszültségeséseiből javítási irány készül. Az irány mentén a teljes vezetési hálózat adja az energiát minimalizáló lépéshosszt. A következő ciklusok ismét az eredeti egyenleteket ellenőrzik. A naplóban a `bound/limit` a becslés és a cél aránya, a `corrections` a kiegészítő lépések száma. Vezérelt vagy negatív vezetésű áramkörnél ez az energiaminimum nem feltételezhető, ott a ciklus és a helyi mérleg ellenőrzése működik.
 
-A [94 ellenőrzés](../tests/field_multigrid_runtime.py) közt szerepel a gyenge földelés 28 változata, a külön védett kis jel, a hibásan megadott durva szint, a rögzített ciklusszám és a referencia nélküli hálózat.
+A [105 ellenőrzés](../tests/field_multigrid_runtime.py) közt szerepel a gyenge földelés 28 változata, a külön védett kis jel, a hibásan megadott durva szint, a rögzített ciklusszám és a referencia nélküli hálózat.
 
 ## A V-ciklus költsége
 
@@ -158,3 +158,11 @@ Az egyszerű kétpólusú DC-hálózatoknál a Newton-lépés hosszának kivála
 A finom rácson a FIELD feltétel ellenőrzése előtt a solver megvizsgálja az állapotot, a csomóponti mérleget, az ágáramok abszolút összegét, a tűrést és az átlós vezetést. Érvénytelen extrapolációs próbánál visszaállítja a korábbi állapotot. Ha a rendes V-ciklus eredménye érvénytelen, a program közli a ciklus és a csomópont sorszámát, és hibával tér vissza. A hibás eredményt nem írja ki.
 
 A próba két eltérő hővezetésű rétegsoron is szükséges volt. A hőmérsékletet a geometriai távolság arányában átadó változat az ötödik ciklusban túlcsordult. A rétegeken átvezető hőellenállás arányában interpolálva mindkét modell konvergált. Az áramkörszimulátor általános modellből nem tudja kitalálni a helyes átadási súlyokat. Ezeket a fájl készítője adja meg. A javítás az optimalizált solver FIELD üzemére vonatkozik.
+
+### Gyengén csatolt hideg pont
+
+A durvább rácsról visszaadott korrekció kerekítési hibája a távoli, majdnem hideg cellában a legnagyobb melegedés kerekítési hibájával is összemérhető. A solver a kompenzált korrekció kipróbálásához egy már beállt, egyetlen mértékegységű mező teljes skáláját is figyelembe veszi. Az eredeti helyi mérleget és a mérőhely saját tűrését a javítás után is teljesíteni kell.
+
+Passzív hálózaton a teljes energiából becsült hibahatár a gyengén csatolt mérőhelyen túl nagy lehet. Ha csak ez tartja fel a leállást, a solver csomópontonként szűkíti a becslést. Összeadja a helyi maradék abszolút értékét és a szomszédok hibakorlátait a megfelelő vezetésekkel szorozva, majd a vezetésösszeggel oszt. A föld hibája nulla. Legfeljebb 16 menet fut, és minden ponton megmarad az addigi kisebb korlát. Ez az ellenőrzés pozitív vezetéseket és független áramforrásokat feltételez.
+
+A hárompontos próba első csomópontjának feszültsége körülbelül 0,27 V. A második és a harmadik jele 10⁻¹⁵ V alatti. A mérőhely nélküli és a két külön védett változatban az analitikus megoldás adja az összehasonlítást.
