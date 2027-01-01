@@ -443,6 +443,13 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
     const auto restore=[&] {checkpoint.restore();curretIterN=acceptedIteration;};
     std::vector<const NodeVariable*> monitored;
     std::vector<std::pair<const NodeVariable*,double>> absolute;
+    std::vector<std::pair<optimization::AdaptiveMark*,const NodeVariable*>> observations;
+    size_t observed=0,emitted=0;
+    for(auto& item:optimization::adaptiveMarks)if(item.circuitId==fullCircuitID) {
+        ++observed;
+        if(item.emitted)++emitted;
+        else observations.emplace_back(&item,&CircuitStorage::limitNode(fullCircuitID,item.id));
+    }
     for(const auto& node:optimization::adaptiveVoltageNodes) {
         if(node.circuitId!=fullCircuitID)continue;
         const auto* v=&CircuitStorage::limitNode(fullCircuitID,node.id);
@@ -542,6 +549,18 @@ void Simulation::runAdaptiveTimeStep(const RunData& runData, const optimization:
                 std::cout<<"ADAPTIVE_VOLTAGE: accepted t="<<acceptedTime<<" dt="<<dtValue<<" change="<<maximumChange
                     <<" converged="<<(!nonconverged)<<"\n";
                 ++optimization::adaptiveAcceptedSteps;
+                if(observed) {
+                    if(!nonconverged)for(auto [item,node]:observations) {
+                        if(item->emitted)continue;
+                        const double value=node->getAcceptedValueDC();
+                        if(!std::isfinite(value) || (item->rising?value<item->threshold:value>item->threshold))continue;
+                        item->emitted=true;++emitted;
+                        std::cout<<"HEXMG_MARK "<<control.circuit<<" "<<item->key<<" "<<acceptedTime<<" "<<value<<"\n";
+                    }
+                    if(acceptedTime>=target)
+                        std::cout<<"HEXMG_MARKS "<<control.circuit<<" "<<observed<<" "<<emitted<<" "
+                                 <<(intermediate+1)<<" "<<acceptedTime<<"\n";
+                }
                 if(acceptedTime<target) {
                     ++intermediate;
                     for(auto& save:optimization::adaptiveSaveProbes)if(save.circuitId==fullCircuitID) {

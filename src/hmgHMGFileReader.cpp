@@ -455,7 +455,11 @@ bool ReadALine::skipOptionalBlock() {
             ++actLine;
         }
         if (prefix == closing) {
-            if(interpret)optimization::parse(lines,names[fileNameIndex].name,openingLine);
+            if(interpret) {
+                if(optimization::tokens(header)[1]=="HEXMG_OBSERVE")
+                    optimization::parseObservations(lines,names[fileNameIndex].name,openingLine);
+                else optimization::parse(lines,names[fileNameIndex].name,openingLine);
+            }
             return true;
         }
         if(interpret)lines.push_back(raw); // first closing marker, no nesting
@@ -1015,6 +1019,18 @@ void HmgFileReader::ReadFile(const std::string& fileNameWithPath) {
                 throw hmgExcept("ADAPTIVE_SAVE_PROBES","Expected voltage/current probe in the same circuit: %s",name.c_str());
             save.probeIds.push_back(found->second);
         }
+    }
+    for(auto& mark:optimization::adaptiveMarks) {
+        auto& names=HMGFileListItem::globalNames;
+        const auto control=std::find_if(optimization::adaptiveVoltage.begin(),optimization::adaptiveVoltage.end(),
+            [&](const auto& item){return item.circuit==mark.circuit;});
+        if(control==optimization::adaptiveVoltage.end())
+            throw hmgExcept("HEXMG_OBSERVE","Missing ADAPTIVE_VOLTAGE for %s",mark.circuit.c_str());
+        mark.circuitId=control->circuitId;
+        std::vector<char> node(mark.node.begin(),mark.node.end());node.push_back(0);
+        if(!names.textToDeepInterfaceNodeID(node.data(),mark.circuitId,mark.id) || mark.id.isController ||
+           mark.id.nodeID.isStepStart || mark.id.nodeID.type!=nvtN)
+            throw hmgExcept("HEXMG_OBSERVE","Expected a free node: %s",mark.node.c_str());
     }
     for(auto& option:optimization::adaptiveVoltageNodes) {
         auto& names=HMGFileListItem::globalNames;

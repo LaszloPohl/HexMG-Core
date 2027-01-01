@@ -87,6 +87,16 @@ struct AdaptiveVoltageNode {
     DeepInterfaceNodeID id;
     double absoluteLimit=0.; // zero selects the original relative voltage test
 };
+// Observations are independent of adaptive step control. Emit a single
+// threshold event per key, only after an accepted, converged step.
+struct AdaptiveMark {
+    std::string circuit,node;
+    unsigned key=0, circuitId=0;
+    DeepInterfaceNodeID id;
+    double threshold=0.;
+    bool rising=false, emitted=false;
+};
+inline std::vector<AdaptiveMark> adaptiveMarks;
 inline std::vector<AdaptiveVoltage> adaptiveVoltage;
 inline std::vector<AdaptiveVoltageNode> adaptiveVoltageNodes;
 inline std::vector<std::string> adaptiveNonconvergence;
@@ -124,9 +134,34 @@ inline bool knownHeader(const std::string& header, const std::string& file, unsi
     if(t.size()>=3 && t[1]=="HEXMG_OPT" && t[2]=="1" && t.size()!=3)
         throw hmgExcept("HEXMG_OPT","invalid version-1 header in %s, line %u",file.c_str(),line);
     const bool known = t == std::vector<std::string>{".OPTIONAL", "HEXMG_OPT", "1"};
+    if (t==std::vector<std::string>{".OPTIONAL","HEXMG_OBSERVE","1"}) return true;
     if (!known && !unsupportedWarned) { unsupportedWarned=true;std::cerr << "HEXMG_OPT: unsupported OPTIONAL header; block ignored\n"; }
     return known;
 }
+// Separate OPTIONAL block so previous solvers can skip observations.
+inline void parseObservations(const std::vector<std::string>& lines, const std::string& file, unsigned first) {
+    std::vector<AdaptiveMark> marks;
+    std::set<std::pair<std::string,unsigned>> keys;
+    for(const auto& item:adaptiveMarks)keys.emplace(item.circuit,item.key);
+    for(unsigned i=0;i<lines.size();++i) {
+        const auto t=tokens(lines[i]);
+        if(t.empty())continue;
+        const auto fail=[&]{throw hmgExcept("HEXMG_OBSERVE","Invalid or duplicate observation in %s, line %u",file.c_str(),first+i+1);};
+        if(t.size()!=6 || t[0]!="FIRST" || (t[4]!="GE" && t[4]!="LE"))fail();
+        AdaptiveMark mark;
+        mark.circuit=t[1];mark.node=t[2];mark.rising=t[4]=="GE";
+        const auto parseNumber=[](const std::string& text,auto& value) {
+            const auto end=text.data()+text.size();
+            const auto result=std::from_chars(text.data(),end,value);
+            return result.ec==std::errc{} && result.ptr==end;
+        };
+        if(!parseNumber(t[3],mark.key) || !parseNumber(t[5],mark.threshold) ||
+           !std::isfinite(mark.threshold) || !keys.emplace(mark.circuit,mark.key).second)fail();
+        marks.push_back(std::move(mark));
+    }
+    for(auto& mark:marks)adaptiveMarks.push_back(std::move(mark));
+}
+
 inline void parse(const std::vector<std::string>& lines, const std::string& file, unsigned openingLine) {
     unsigned nextMax = maxIterations; bool seenMax = maxIterationsSeen;
     bool nextExtrapolate = mgExtrapolate;
