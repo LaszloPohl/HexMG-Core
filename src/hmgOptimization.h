@@ -49,13 +49,15 @@ struct FieldNode {
     unsigned circuitId = 0;
     DeepInterfaceNodeID id;
 };
-enum class FieldAggregation { Point, Profile, Average };
+enum class FieldAggregation { Point, Profile, Average, Sampled };
 struct FieldProbe {
     FieldNode positive, negative; // "-" means the positive field's reference
     double absolute = 0;
     std::string series;
     FieldAggregation aggregation = FieldAggregation::Point;
     double weight = 1.;
+    unsigned sample = 0;
+    double fixedWeight = 0.;
 };
 inline std::vector<FieldNode> fieldNodes;
 inline std::vector<FieldProbe> fieldProbes;
@@ -184,10 +186,13 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
     std::set<std::pair<std::string,std::string>> nodeKeys;
     for(const auto& node:nextNodes) nodeKeys.emplace(node.circuit,node.node);
     for(const auto& node:nextFieldNodes) nodeKeys.emplace(node.circuit,node.node);
-    std::set<std::array<std::string,4>> probeKeys;
+    std::set<std::array<std::string,4>> probeKeys, sampleKeys;
     std::map<std::pair<std::string,std::string>,std::pair<FieldAggregation,double>> series;
     for (const auto& probe : nextProbes) {
-        probeKeys.insert({probe.positive.circuit,probe.series,probe.positive.node,probe.negative.node});
+        if (probe.aggregation == FieldAggregation::Sampled)
+            sampleKeys.insert({probe.positive.circuit,probe.series,std::to_string(probe.sample),probe.positive.node});
+        else
+            probeKeys.insert({probe.positive.circuit,probe.series,probe.positive.node,probe.negative.node});
         if (!probe.series.empty())
             series.emplace(std::make_pair(probe.positive.circuit,probe.series),
                 std::make_pair(probe.aggregation,probe.absolute));
@@ -228,7 +233,7 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
             seenMax = true;
         } else if ((t.size()==5 && ((t[0]=="CONVERGENCE" && t[1]=="FIELD") ||
                                     t[0]=="FIELD_NODE" || t[0]=="FIELD_PROBE")) ||
-                   (t.size()==6 && t[0]=="FIELD_PROFILE") || (t.size()==7 && t[0]=="FIELD_AVERAGE")) {
+                   (t.size()==6 && t[0]=="FIELD_PROFILE") || (t.size()==7 && (t[0]=="FIELD_AVERAGE" || t[0]=="FIELD_SAMPLE"))) {
             const auto number = [&](size_t i) {
                 double v = 0;
                 const auto end = t[i].data()+t[i].size();
@@ -246,6 +251,20 @@ inline void parse(const std::vector<std::string>& lines, const std::string& file
             } else if (t[0]=="FIELD_NODE") {
                 if (!nodeKeys.emplace(t[1],t[2]).second) fail();
                 nextFieldNodes.push_back({t[1],t[2],t[3],number(4),0,{}});
+            } else if (t[0]=="FIELD_SAMPLE") {
+                // One interpolated sample in a profile. Its last weight
+                // belongs to the fixed zero potential in deck coordinates.
+                unsigned sample = 0;
+                const char* end = t[3].data()+t[3].size();
+                const std::from_chars_result id = std::from_chars(t[3].data(),end,sample);
+                const double weight = number(5), fixed = number(6);
+                if (id.ec!=std::errc{} || id.ptr!=end || !sample || t[2]=="-" || t[4]=="-" ||
+                    weight<0 || fixed<0 || weight+fixed<=0 || weight+fixed>1.+1.e-12 ||
+                    !sampleKeys.insert({t[1],t[2],std::to_string(sample),t[4]}).second) fail();
+                const std::pair<FieldAggregation,double> settings{FieldAggregation::Sampled,0.};
+                if (series.emplace(std::make_pair(t[1],t[2]),settings).first->second!=settings) fail();
+                nextProbes.push_back({{t[1],t[4],{},0,0,{}},{t[1],"-",{},0,0,{}},
+                    0.,t[2],FieldAggregation::Sampled,weight,sample,fixed});
             } else {
                 const auto kind = t[0]=="FIELD_PROBE" ? FieldAggregation::Point :
                     (t[0]=="FIELD_PROFILE" ? FieldAggregation::Profile : FieldAggregation::Average);

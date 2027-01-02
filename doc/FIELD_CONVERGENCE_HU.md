@@ -227,3 +227,40 @@ A legfinomabb szinten a FIELD módszer a csomópontok többször szereplő címe
 Most az áramkör bejárásakor az első előfordulás helye határozza meg a sorrendet. A mutatókból épített indexben csak keresünk. A mérési pontok és a külön beállított csomópontok ugyanazt a sorszámot kapják, mint a korrekció összetevői. A közvetlen DC-számításban megmaradt a korábbi keresés.
 
 A GUI többszintű lemezpróbájának 1. feladatán (23 × 17 × 7 cella, felületi mérésekkel) 40 szöveges és 40 bináris indításban a korábbi 16204ff változat három különböző képsorozatot adott. A két összevetett munkapont legnagyobb eltérése 4,44·10⁻¹⁶ K volt. Az új sorrenddel a 80 kimenet bitenként egyezett. A 16 modell, háromféle hálózat és kétféle analízis mind a 96 HMG–HMGB párján egyeztek a HXIM- és mérési fájlok. Az egyezés erre a fordításra és gépre vonatkozik.
+
+## Köztes helyen felvett minta · FIELD_SAMPLE
+
+A minta helye például egy háromszög alapú hasáb belsejébe eshet.
+Ilyenkor a GUI több csomópontból számítja a hőmérsékletet. A következő
+beállításban az S1 vonal első pontja az N0 és az N1 egyenlő súlyú átlaga.
+A második pontban az N1 súlya 75%, a rögzített nulla potenciálé 25%.
+
+```text
+.OPTIONAL HEXMG_OPT 1
+CONVERGENCE FIELD 0 1e-8 1e-12
+MAX_ITERATIONS 10
+FIELD_SAMPLE CIR S1 1 N0 0.5 0
+FIELD_SAMPLE CIR S1 1 N1 0.5 0
+FIELD_SAMPLE CIR S1 2 N1 0.75 0.25
+.END OPTIONAL
+```
+
+A mezők sorban az áramkör, a mérési sorozat, a pozitív egész mintaszám,
+a csomópont, a csomópont súlya és a nulla potenciál súlya. Egy mintán
+belül a csomópont nem ismétlődhet. Egy másik mintában újra felhasználható.
+A súlyok nemnegatívak, mintánként együtt egyet adnak. A sorok sorrendje
+és a mintaszámok közötti kihagyások nem változtatják meg a csoportosítást.
+A rögzített pontnak nincs Newton-korrekciója. Ha a viszonyítási alap r,
+a mintához a nulla potenciál −r értékkel járul hozzá. AC esetén ez nulla.
+
+N0 = 8 K és N1 = −6 K esetén a két vizsgált melegedés 1 K és −4,5 K.
+A közös skála ezért 4,5 K. A 0,0001-es relatív célhoz 0,00045 K tartozik.
+A korrekciót és az ábrázolási veszteséget is az értékekkel azonos
+súlyokkal kell összegezni, utána lehet a vonal maximumát venni.
+Ha két különálló pontra külön skála kell, kapjanak eltérő sorozatnevet.
+Hiányos FLOAT képnél a program kiírja az elérhető tagok számát, és ezt
+a csoportot a kimenet kerekítési vizsgálatából kihagyja.
+
+A tests/field_sample_runtime.py 23 működési és elutasítási próbája
+ellenőrzi többek között a majdnem kioltó tagokat, a nem nulla referenciát,
+az eltérő mintasorrendet és a hibás súlyokat.

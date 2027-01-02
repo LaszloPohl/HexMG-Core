@@ -1449,7 +1449,7 @@ void CircuitStorage::checkFieldImage(const Probe& probe, const SimulationToSaveD
             return convergence::Reading{{},{},{},{},false};
         const auto signal = value(a) - (pair.b ? value(b) : cplx{pair.reference,0.});
         const auto loss = (rounded(value(a))-value(a)) - (pair.b ? rounded(value(b))-value(b) : cplx0);
-        return convergence::Reading{signal,loss};
+        return convergence::Reading{signal,loss,{},{},true,-pair.reference};
     };
     size_t checked = 0;
     for (const auto& m : measurements) {
@@ -1457,8 +1457,9 @@ void CircuitStorage::checkFieldImage(const Probe& probe, const SimulationToSaveD
         const auto& item = m.option();
         if (v.seen < m.size()) {
             if (v.seen)
-                std::printf("FIELD HXIM partial: %s %s samples=%zu/%zu. Group not checked.\n",
-                    data.fileName.c_str(),item.series.c_str(),v.seen,m.size());
+                std::printf("FIELD HXIM partial: %s %s %s=%zu/%zu. Group not checked.\n",
+                    data.fileName.c_str(),item.series.c_str(),
+                    item.aggregation==optimization::FieldAggregation::Sampled ? "terms" : "samples",v.seen,m.size());
             continue;
         }
         ++checked;

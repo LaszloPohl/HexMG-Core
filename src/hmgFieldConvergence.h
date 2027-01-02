@@ -134,7 +134,7 @@ public:
                 + (probe.negative == none ? 0. : estimate.bound(probe.negative));
             // The terms are nonnegative bounds. Even opposite signal
             // directions cannot cancel uncertainty in a protected average.
-            return Reading{signal,limit};
+            return Reading{signal,limit,{},{},true,-member.reference};
         };
         for (const auto& m : measurements) {
             const auto v = m.evaluate(bound);
@@ -156,6 +156,7 @@ private:
             if (!worstMeasurement || error > probeError) {
                 worstMeasurement = &m.option();
                 worstReading = v;
+                worstReading.seen = m.samples();
                 measurementLimit = std::max(absolute,relative*v.scale);
                 probeError = error;
             }
@@ -285,7 +286,7 @@ public:
             // A small difference between two large numbers may be impossible
             // to resolve even when their individual corrections are tiny.
             const double remainder = previous && !refined ? 0. : pendingTail(a) - (b ? pendingTail(*b) : 0.);
-            return Reading{after,step,after-before,remainder};
+            return Reading{after,step,after-before,remainder,true,-member.reference};
         });
     }
 };

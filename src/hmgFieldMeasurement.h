@@ -13,6 +13,7 @@ namespace nsHMG::convergence {
 struct Reading {
     cplx signal{}, step{}, change{}, tail{};
     bool available = true;
+    double fixedSignal = 0.; // zero potential relative to the field reference
 };
 
 struct MeasurementError {
@@ -49,9 +50,12 @@ class Measurement {
     struct Term {
         size_t ordinal;
         double weight;
+        unsigned sample;
+        double fixed;
     };
     const optimization::FieldProbe* target;
     std::vector<Term> terms;
+    size_t sampleCount = 0;
     double maxWeight = 0.;
     int exponent = 0;
 
@@ -61,11 +65,32 @@ public:
     size_t first() const { return terms.front().ordinal; }
     size_t size() const { return terms.size(); }
 
-    void add(size_t ordinal, double weight) {
+    size_t samples() const { return sampleCount ? sampleCount : terms.size(); }
+
+    void add(size_t ordinal, double weight, unsigned sample = 0, double fixed = 0.) {
         maxWeight = std::max(maxWeight,weight);
-        terms.push_back({ordinal,weight});
+        terms.push_back({ordinal,weight,sample,fixed});
     }
     void normalize() {
+        if (option().aggregation == optimization::FieldAggregation::Sampled) {
+            std::stable_sort(terms.begin(),terms.end(),[](const Term& a,const Term& b) {
+                return a.sample < b.sample;
+            });
+            sampleCount = 0;
+            for (size_t i = 0; i < terms.size();) {
+                cuns sample = terms[i].sample;
+                Sum sum;
+                do {
+                    sum.add(terms[i].weight);
+                    sum.add(terms[i].fixed);
+                    ++i;
+                } while (i < terms.size() && terms[i].sample==sample);
+                if (std::abs(sum.value()-1.)>1.e-10)
+                    throw hmgExcept("convergence", "FIELD_SAMPLE weights must sum to one in %s", option().series.c_str());
+                ++sampleCount;
+            }
+            return;
+        }
         if (option().aggregation != optimization::FieldAggregation::Average) return;
         exponent = std::ilogb(maxWeight)+1+int(std::ceil(std::log2(double(terms.size()))));
         for (auto& t : terms) {
@@ -82,21 +107,43 @@ public:
         MeasurementError r;
         Components signal, step, change, tail;
         Sum weights;
-        for (const auto& t : terms) {
+        const bool sampled = option().aggregation == optimization::FieldAggregation::Sampled;
+        for (size_t i = 0; i < terms.size(); ++i) {
+            const Term& t = terms[i];
             const Reading x = read(t.ordinal);
+            // The caller reports an incomplete HXIM instead of testing a
+            // reconstructed profile with missing nodes. Keep counting the
+            // available terms but never mix them with the next sample.
             if (!x.available) continue;
+            if (r.seen!=i) {
+                ++r.seen;
+                continue;
+            }
             ++r.seen;
             for (const auto& v : {x.signal,x.step,x.change,x.tail})
                 if (!std::isfinite(std::abs(v)))
                     throw hmgExcept("convergence", "Non-finite measurement in FIELD");
-            if (mean) {
+            if (mean || sampled) {
                 signal.add(x.signal,t.weight);
+                if (t.fixed>0.) signal.real.product(x.fixedSignal,t.fixed);
                 // Keep the unresolved part separate from the rounded state.
                 signal.add(x.tail,t.weight);
                 step.add(x.step,t.weight);
                 change.add(x.change,t.weight);
                 tail.add(x.tail,t.weight);
                 weights.add(t.weight);
+                if (sampled) {
+                    weights.add(t.fixed);
+                    if (i+1==terms.size() || t.sample!=terms[i+1].sample) {
+                        // Interpolate each physical sample before comparing
+                        // it to the common maximum along the profile.
+                        const double w = weights.value();
+                        r.scale = std::max(r.scale,std::abs(signal.value())/w);
+                        r.correction = std::max({r.correction,std::abs(step.value())/w,std::abs(change.value())/w});
+                        r.storage = std::max(r.storage,std::abs(tail.value())/w);
+                        signal = {}; step = {}; change = {}; tail = {}; weights = {};
+                    }
+                }
             } else {
                 r.scale = std::max(r.scale,std::abs(x.signal+x.tail));
                 r.correction = std::max({r.correction,std::abs(x.step),std::abs(x.change)});
@@ -129,7 +176,7 @@ std::vector<Measurement> bindMeasurements(unsigned circuit, const Bind& bind) {
         if (j==groups.size()) groups.emplace_back(p);
         auto& m = groups[j];
         bind(p,m.size() ? m.first() : ordinal);
-        m.add(ordinal++,p.weight);
+        m.add(ordinal++,p.weight,p.sample,p.fixedWeight);
     }
     for (auto& m : groups) m.normalize();
     return groups;
